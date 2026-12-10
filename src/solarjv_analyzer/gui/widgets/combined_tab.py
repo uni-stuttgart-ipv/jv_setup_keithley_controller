@@ -1,28 +1,34 @@
 """
-Combined JV + SPO Tab
+Combined JV + MPP Tab
 
 Provides a single-tab workflow where the user configures JV sweep parameters
-and SPO hold settings together, then clicks one button to run everything:
+and MPP tracker settings together, then clicks one button to run everything:
   1. JV sweeps on selected channels
   2. Auto-select the best channel by Efficiency (Pmpp as tie-breaker)
-  3. Auto-start SPO on that channel using its Vmpp as the hold voltage
+  3. Auto-start MPP on that channel, seeded with its signed Vmpp
 
 Layout order (top to bottom):
   JV Sweep Parameters (Start V, Stop V, Step, Sweep Rate, Compliance, Area, Arch)
-  SPO Settings (Hold Duration, Sampling Interval, Pre-conditioning)
+  MPP Settings (the shared MppSettingsGroup -- identical to the standalone tab)
   Channel Selection (moved here from inside ParameterTab)
+
+There is deliberately no Start Voltage card here. The standalone MPP tab needs
+one because the operator must supply a start voltage; here the J-V sweep that
+runs first supplies it, and a card would offer a second answer to a question
+that is already settled.
 """
 
 from PyQt5 import QtWidgets, QtCore
 
+from .mpp_settings_group import MppSettingsGroup
 from .parameter_tab import ParameterTab
 
 
 class CombinedTab(QtWidgets.QWidget):
-    """Single-tab widget combining JV sweep parameters + SPO settings.
+    """Single-tab widget combining JV sweep parameters + MPP settings.
 
     Embeds the existing ParameterTab for JV sweep / architecture configuration,
-    then adds SPO Settings between the sweep params and channel selection.
+    then adds MPP Settings between the sweep params and channel selection.
     """
 
     def __init__(self, parent=None):
@@ -94,26 +100,18 @@ class CombinedTab(QtWidgets.QWidget):
 
         layout.addWidget(self.jv_params)
 
-        # ---- SPO Settings ----------------------------------------------
-        spo_group = QtWidgets.QGroupBox("SPO Settings")
-        spo_layout = QtWidgets.QFormLayout(spo_group)
-        spo_layout.setVerticalSpacing(10)
+        # ---- MPP Settings -----------------------------------------------
+        # The same widget the standalone MPP tab uses, so the fields and the
+        # defaults are defined once. Values are this tab's own: editing them
+        # for a combined run must not reach into a standalone run's settings.
+        mpp_group = QtWidgets.QGroupBox("MPP Settings")
+        mpp_layout = QtWidgets.QVBoxLayout(mpp_group)
+        mpp_layout.setContentsMargins(12, 10, 12, 10)
 
-        self.hold_duration = QtWidgets.QLineEdit("300")
-        self.hold_duration.setToolTip("Total hold time in seconds")
-        spo_layout.addRow("Hold Duration (s):", self.hold_duration)
+        self.mpp_settings = MppSettingsGroup()
+        mpp_layout.addWidget(self.mpp_settings)
 
-        self.sampling_interval = QtWidgets.QLineEdit("1.0")
-        self.sampling_interval.setToolTip("Time between samples in seconds")
-        spo_layout.addRow("Sampling Interval (s):", self.sampling_interval)
-
-        self.preconditioning = QtWidgets.QLineEdit("5.0")
-        self.preconditioning.setToolTip(
-            "Stabilisation time before logging begins"
-        )
-        spo_layout.addRow("Pre-conditioning (s):", self.preconditioning)
-
-        layout.addWidget(spo_group)
+        layout.addWidget(mpp_group)
 
         # ---- Channel Selection (reparented from ParameterTab) -----------
         # Kept as attributes: once `form.takeRow()` above lifts these two out
@@ -138,13 +136,13 @@ class CombinedTab(QtWidgets.QWidget):
         """Return the full JV sweep parameter dict from the embedded tab."""
         return self.jv_params.get_parameters()
 
-    def get_spo_parameters(self) -> dict:
-        """Return SPO settings as a dict ready for SpoProcedure."""
-        return {
-            "hold_duration": float(self.hold_duration.text() or "300"),
-            "sampling_interval": float(self.sampling_interval.text() or "1.0"),
-            "preconditioning_time": float(self.preconditioning.text() or "5.0"),
-        }
+    def get_mpp_parameters(self) -> dict:
+        """Return MPP settings as a dict ready for MppProcedure.
+
+        `start_voltage` and `active_channel` are absent on purpose: the J-V
+        phase decides both, and the controller fills them in.
+        """
+        return self.mpp_settings.get_parameters()
 
     def get_selected_channels(self) -> list:
         """Return the list of currently toggled-on channel numbers (1-indexed)."""
@@ -159,9 +157,7 @@ class CombinedTab(QtWidgets.QWidget):
         mid-queue looked as though it had changed something when it had not.
         """
         self.jv_params.setEnabled(enabled)
-        self.hold_duration.setEnabled(enabled)
-        self.sampling_interval.setEnabled(enabled)
-        self.preconditioning.setEnabled(enabled)
+        self.mpp_settings.set_config_enabled(enabled)
         for widget in (getattr(self, "_channel_card", None),
                        getattr(self, "_notes_widget", None)):
             if widget is not None:

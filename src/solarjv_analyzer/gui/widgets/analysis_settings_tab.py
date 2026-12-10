@@ -42,9 +42,11 @@ class AnalysisSettingsTab(QtWidgets.QWidget):
         layout.addRow("Incident Power:", self._row(self.incident_power, self.power_unit))
 
         # Contact Threshold
-        self.contact_threshold = QtWidgets.QLineEdit("0.001")
+        # 0.1 uA = 100 nA, JVProcedure's default (see its comment for why).
+        self.contact_threshold = QtWidgets.QLineEdit("0.1")
         self.threshold_unit = QtWidgets.QComboBox()
         self.threshold_unit.addItems(["A", "mA", "uA"])
+        self.threshold_unit.setCurrentText("uA")
         layout.addRow("Contact Threshold:", self._row(self.contact_threshold, self.threshold_unit))
 
         # Lateral Factor (4-probe)

@@ -268,3 +268,86 @@ def test_a_channel_with_only_a_reverse_sweep_is_still_written(window, tmp_path):
     controller._process_multi_files()
 
     assert written, "the completed reverse sweep produced no output file"
+
+
+# ---------------------------------------------------------------------------
+# 7. An abort that lands after the sweep finished must not delete the sweep.
+# ---------------------------------------------------------------------------
+def _aborted_experiment(path, sweep_complete):
+    return types.SimpleNamespace(
+        results=types.SimpleNamespace(data_filename=str(path)),
+        procedure=types.SimpleNamespace(status=Procedure.ABORTED,
+                                        sweep_complete=sweep_complete))
+
+
+def test_an_abort_after_the_sweep_finished_keeps_the_measurement(window, tmp_path):
+    """Seen on the rig, 2026-12-07: Abort at 14:35:08, "Parsed 141/141
+    points" at 14:35:21, then "Discarded the aborted sweep's partial data".
+    The sweep is one blocking read (audit C3), so an abort cannot cut it
+    short -- it only marks it ABORTED, and the discard used to delete every
+    ABORTED sweep's file, complete or not. A finished measurement must stay
+    in the run and reach the report."""
+    controller = window.controller
+    data = tmp_path / "test_ch2_forward_temp.csv"
+    data.write_text("complete sweep\n")
+    controller.experiment_files = {"2_forward": str(data)}
+
+    controller._discard_aborted_sweep(_aborted_experiment(data, True))
+
+    assert data.exists(), "a complete 141/141 sweep was deleted"
+    assert controller.experiment_files == {"2_forward": str(data)}
+
+
+def test_a_sweep_really_cut_short_is_still_discarded(window, tmp_path):
+    """The original reason for the discard still holds: a truncated curve
+    must not be merged into the report as if it were a measurement."""
+    controller = window.controller
+    data = tmp_path / "test_ch2_forward_temp.csv"
+    data.write_text("half a sweep\n")
+    controller.experiment_files = {"2_forward": str(data)}
+
+    controller._discard_aborted_sweep(_aborted_experiment(data, False))
+
+    assert not data.exists()
+    assert controller.experiment_files == {}
+
+
+def _failed_experiment(path, sweep_complete):
+    return types.SimpleNamespace(
+        results=types.SimpleNamespace(data_filename=str(path)),
+        procedure=types.SimpleNamespace(status=Procedure.FAILED,
+                                        sweep_complete=sweep_complete))
+
+
+def test_a_failed_but_complete_sweep_is_not_reported_as_discarded(
+        window, tmp_path, caplog):
+    """`on_failed` shares the discard with the abort path, so a sweep that
+    failed after every point was read is kept. The log must say so: it used
+    to claim "its partial data has been discarded" while the file went on
+    into the report."""
+    controller = window.controller
+    data = tmp_path / "test_ch2_forward_temp.csv"
+    data.write_text("complete sweep\n")
+    controller.experiment_files = {"2_forward": str(data)}
+
+    with caplog.at_level(logging.INFO):
+        controller.on_failed(_failed_experiment(data, True))
+
+    # (The temp file itself is merged and tidied by `_finalize_run` after
+    # this, so only the log is checked here; the keep decision is covered
+    # by the abort tests above.)
+    assert "discarded" not in caplog.text
+    assert "kept the complete measurement" in caplog.text
+
+
+def test_a_failed_partial_sweep_is_still_reported_as_discarded(
+        window, tmp_path, caplog):
+    controller = window.controller
+    data = tmp_path / "test_ch2_forward_temp.csv"
+    data.write_text("half a sweep\n")
+    controller.experiment_files = {"2_forward": str(data)}
+
+    with caplog.at_level(logging.INFO):
+        controller.on_failed(_failed_experiment(data, False))
+
+    assert "partial data has been discarded" in caplog.text

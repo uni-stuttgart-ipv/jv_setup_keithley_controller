@@ -51,7 +51,7 @@ class AnalysisPanel(QtWidgets.QWidget):
         ("Vmpp", "mV"),
         ("Jmpp", "mA/cm2"),
         ("Pmpp", "mW"),
-        ("Isc", "A"),
+        ("Isc", "mA"),
         ("Rsh", "Ohm"),
         ("Rs", "Ohm"),
         ("Rho_shunt", "Ohm.cm"),

@@ -14,7 +14,7 @@ ANALYSIS_LABELS_UNITS = [
     ("Vmpp","mV"),
     ("Jmpp","mA/cm2"),
     ("Pmpp","mW"),
-    ("Isc","A"),
+    ("Isc","mA"),
     ("Rsh","Ohm"),
     ("Rs","Ohm"),
     ("Rho_shunt","Ohm.cm"),
@@ -46,6 +46,14 @@ def _quadrant_label(v_pmax, architecture, polarity_ok) -> str:
     if architecture in ("p-i-n", "n-i-p") and not polarity_ok:
         return f"{quadrant} != {architecture}"
     return quadrant
+
+
+PERFORMANCE_METRICS = ("EFF", "FF", "Vmpp", "Jmpp", "Pmpp")
+"""Metrics that assert the cell generated power.
+
+Suppressed when the contact-threshold gate fires; everything else in the
+result describes the measured curve and is reported whatever its magnitude.
+"""
 
 
 def compute_jv_metrics(
@@ -156,7 +164,7 @@ def compute_jv_metrics(
     else:
         voc = float("nan")
         logger.warning(
-            "No I=0 crossing in sweep — Voc is outside the measured range. "
+            "No I=0 crossing in sweep - Voc is outside the measured range. "
             "Reporting NaN instead of extrapolating a fabricated value."
         )
 
@@ -178,7 +186,7 @@ def compute_jv_metrics(
     else:
         isc = float("nan")
         logger.warning(
-            "No V=0 crossing in sweep — Isc is outside the measured range. "
+            "No V=0 crossing in sweep - Isc is outside the measured range. "
             "Reporting NaN instead of extrapolating a fabricated value."
         )
 
@@ -283,7 +291,7 @@ def compute_jv_metrics(
     # MPP: warn, but do not fabricate an off-curve operating point.
     if np.isfinite(isc) and abs(i_pmax) > abs(isc):
         logger.warning(
-            f"|Impp| {abs(i_pmax):.6e} A exceeds fitted |Isc| {abs(isc):.6e} A — "
+            f"|Impp| {abs(i_pmax):.6e} A exceeds fitted |Isc| {abs(isc):.6e} A - "
             "check the Isc fit region; metrics left unclamped."
         )
 
@@ -341,7 +349,7 @@ def compute_jv_metrics(
             contact_ok = False
             logger.warning(
                 f"|Isc| {abs(isc):.3e} A is below the contact threshold "
-                f"{contact_threshold_a:.3e} A — treating the measurement as a "
+                f"{contact_threshold_a:.3e} A - treating the measurement as a "
                 "failed contact / dark cell (performance metrics set to NaN)."
             )
 
@@ -355,14 +363,14 @@ def compute_jv_metrics(
             polarity_ok = False
             logger.warning(
                 f"Measured Vmpp is positive ({v_pmax*1e3:.1f} mV, Q4) but the "
-                "declared architecture is p-i-n (expects Q2 / negative Vmpp) — "
+                "declared architecture is p-i-n (expects Q2 / negative Vmpp) - "
                 "check device wiring or architecture label."
             )
         elif architecture == "n-i-p" and v_pmax < 0:
             polarity_ok = False
             logger.warning(
                 f"Measured Vmpp is negative ({v_pmax*1e3:.1f} mV, Q2) but the "
-                "declared architecture is n-i-p (expects Q4 / positive Vmpp) — "
+                "declared architecture is n-i-p (expects Q4 / positive Vmpp) - "
                 "check device wiring or architecture label."
             )
 
@@ -386,7 +394,10 @@ def compute_jv_metrics(
         "Vmpp": round(v_pmax * 1e3, 2), # Signed: negative for Q2 (p-i-n), positive for Q4 (n-i-p) — SPO hold polarity depends on this
         "Jmpp": round(jmax_mAcm2, 3),
         "Pmpp": round(abs(p_max_w) * 1e3, 3),  # Report Pmpp in mW
-        "Isc": round(abs(isc), 6), # Report Isc magnitude
+        # Milliamps, like Jsc (mA/cm2) and Pmpp (mW): a 59.6 mA cell read
+        # as 0.0596 beside them. 3 decimals here is the same 1 microamp
+        # resolution the old 6 decimals in amperes gave.
+        "Isc": round(abs(isc) * 1e3, 3), # Report Isc magnitude, in mA
         "Rsh": round(rsh, 6) if np.isfinite(rsh) else float("inf"),  # Changed from Rsc to Rsh
         "Rs": round(rs, 6) if np.isfinite(rs) else float("inf"),     # Changed from Roc to Rs
         "Rho_shunt": round(rho, 6) if np.isfinite(rho) else float("inf"),
@@ -398,12 +409,34 @@ def compute_jv_metrics(
         "Quadrant": _quadrant_label(v_pmax, architecture, polarity_ok),
     }
 
-    # A failed contact invalidates every derived metric — report them as NaN
-    # ("unknown") while preserving the geometry/illumination inputs.
+    # A failed contact invalidates the PERFORMANCE claims, not the whole
+    # measurement. The split is by what a metric asserts, not by whether it
+    # can be computed:
+    #
+    #   EFF, FF, Vmpp, Jmpp, Pmpp say the device generated power. Derived
+    #   from a noise floor they are fabrications -- an empty sample holder
+    #   yields a confident Vmpp of -190 mV -- so these stay suppressed.
+    #
+    #   Isc, Jsc and Rsh describe the curve that was measured. They stay
+    #   honest at any magnitude, and they are the whole reason to measure a
+    #   cell that does not work: Rsh alone separates a shunted device from a
+    #   disconnected one, and is what a dark J-V is taken to read. Voc and Rs
+    #   are kept too, but only while there is a photocurrent above the noise
+    #   floor (below). Blanking all of them deleted the answer at the only
+    #   moment anyone needed it, which is how a 3 eV cell at microamps and a
+    #   dark scan both came back completely empty.
     if not contact_ok:
-        for key in ("EFF", "FF", "Voc", "Jsc", "Vmpp", "Jmpp", "Pmpp", "Isc",
-                    "Rsh", "Rs", "Rho_shunt", "Rsq"):
+        for key in PERFORMANCE_METRICS:
             out[key] = float("nan")
+        # Voc is a diagnostic only while there is a photocurrent to drive it.
+        # With |Isc| at the noise floor (empty holder, dark scan) the "zero
+        # crossing" is an accident of the noise -- an empty holder produced
+        # Voc = 106 mV -- and is the same fabrication as the Vmpp above. Rs
+        # is the slope AT Voc, so without a Voc it has nowhere to be read:
+        # it fell back to V = 0 and reported the shunt a second time.
+        if np.isfinite(isc) and abs(isc) <= noise_current_a:
+            out["Voc"] = float("nan")
+            out["Rs"] = float("inf")   # same as any curve without a Voc
 
     return out
 
@@ -433,7 +466,7 @@ def _llr_voc_from_unsorted(voltage_v: np.ndarray, current_a: np.ndarray, fit_win
     else:
         # No I=0 crossing: extrapolating a local linear fit beyond the data
         # fabricates Voc. Refuse and let the caller decide (reports NaN).
-        logger.warning("No I=0 crossing found — Voc out of sweep range; returning None.")
+        logger.warning("No I=0 crossing found - Voc out of sweep range; returning None.")
         return None
 
     v_win = voltage_v[left:right]
@@ -504,7 +537,7 @@ def _llr_jsc_from_unsorted(voltage_v: np.ndarray, current_a: np.ndarray, fit_win
         right = min(n_valid, k + 1 + half)
     else:
         # No V=0 crossing: same no-extrapolation rule as Voc.
-        logger.warning("No V=0 crossing found — Isc out of sweep range; returning None.")
+        logger.warning("No V=0 crossing found - Isc out of sweep range; returning None.")
         return None
 
     v_win = x[left:right]

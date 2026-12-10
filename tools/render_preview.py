@@ -55,10 +55,17 @@ CONTROLLER_BOUND_ATTRS = [
     "combined_run_button",
     "combined_abort_button",
     "combined_tab",
-    "combined_spo_curve",
-    "combined_spo_mean",
-    "combined_spo_drift",
-    "combined_spo_elapsed",
+    # The combined tab's second phase is MPP tracking (was SPO).
+    "combined_mpp_plot",
+    "combined_mpp_curve",
+    "combined_mpp_voltage_curve",
+    "combined_mpp_voltage_axis",
+    "combined_mpp_channel",
+    "combined_mpp_start",
+    "combined_mpp_tracked",
+    "combined_mpp_power",
+    "combined_mpp_drift",
+    "combined_mpp_elapsed",
     "spo_widget",
     "spo_start_button",
     "spo_abort_button",
@@ -154,21 +161,22 @@ def _run_checks(window, failures):
     if missing:
         failures.append(f"controller-bound attributes missing: {missing}")
 
-    # Combined-view plot symmetry: JV and SPO canvases must stay pixel-matched.
+    # Combined-view plot symmetry: JV and MPP canvases must stay pixel-matched.
+    # (The combined tab's second plot was SPO; it is now the MPP tracker.)
     # Compare the ViewBox (the actual data-plotting area), which is the true
     # "canvas" — the widget frame includes the left axis (pinned to 60px on
     # both) and heading chrome that legitimately differ in height.
     jv = window.plot_widget.plot.getViewBox()
-    spo = window.combined_spo_plot.getPlotItem().getViewBox()
+    mpp = window.combined_mpp_plot.getPlotItem().getViewBox()
     jv_r = jv.sceneBoundingRect()
-    spo_r = spo.sceneBoundingRect()
-    dw = abs(jv_r.width() - spo_r.width())
-    dh = abs(jv_r.height() - spo_r.height())
+    mpp_r = mpp.sceneBoundingRect()
+    dw = abs(jv_r.width() - mpp_r.width())
+    dh = abs(jv_r.height() - mpp_r.height())
     if dw > 4 or dh > 12:
         failures.append(
             f"combined plot canvases misaligned: "
             f"JV={jv_r.width():.0f}x{jv_r.height():.0f} "
-            f"SPO={spo_r.width():.0f}x{spo_r.height():.0f} "
+            f"MPP={mpp_r.width():.0f}x{mpp_r.height():.0f} "
             f"(delta {dw:.0f}px/{dh:.0f}px)"
         )
 

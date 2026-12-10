@@ -204,7 +204,7 @@ def reset_password(username: str, email: str, new_password: str) -> None:
 
     Args:
         username: The account username.
-        email: The email address associated with the account (must match exactly).
+        email: The email address associated with the account (case-insensitive).
         new_password: The new password (will be validated and hashed).
 
     Raises:
@@ -218,18 +218,14 @@ def reset_password(username: str, email: str, new_password: str) -> None:
 
     conn = _connect()
     try:
-        cur = conn.execute(
-            "SELECT id FROM users WHERE username = ? AND email = ?",
-            (username.strip(), email.strip())
-        )
-        row = cur.fetchone()
-        if row is None:
+        user_id = _account_id(conn, username, email)
+        if user_id is None:
             raise ValueError("No account found with that username and email combination.")
 
         password_hash = _hasher.hash(new_password)
         conn.execute(
             "UPDATE users SET password_hash = ? WHERE id = ?",
-            (password_hash, row[0])
+            (password_hash, user_id)
         )
         conn.commit()
     finally:
@@ -254,12 +250,43 @@ def username_exists(username: str) -> bool:
 
 
 def email_exists(email: str) -> bool:
-    """Return True if the email is already registered."""
+    """Return True if the email is already registered (case-insensitive).
+
+    Emails are stored as typed, so both sides are lowered: lowering only the
+    input made an address registered with capitals unfindable — and
+    registrable a second time.
+    """
     if not email.strip():
         return False
     conn = _connect()
     try:
-        cur = conn.execute("SELECT COUNT(*) FROM users WHERE email = ?", (email.strip().lower(),))
+        cur = conn.execute("SELECT COUNT(*) FROM users WHERE LOWER(email) = ?",
+                           (email.strip().lower(),))
         return cur.fetchone()[0] > 0
     finally:
         conn.close()
+
+
+def account_matches(username: str, email: str) -> bool:
+    """Return True if this username is registered with this email.
+
+    The Forgot Password identity check. Case-insensitive on the email for the
+    same reason as `email_exists`.
+    """
+    if not username.strip() or not email.strip():
+        return False
+    conn = _connect()
+    try:
+        return _account_id(conn, username, email) is not None
+    finally:
+        conn.close()
+
+
+def _account_id(conn, username: str, email: str):
+    """Id of the account with this username and email, or None. The one
+    identity query behind `reset_password` and `account_matches`. Emails are
+    stored as typed, so both sides are lowered."""
+    row = conn.execute(
+        "SELECT id FROM users WHERE username = ? AND LOWER(email) = ?",
+        (username.strip(), email.strip().lower())).fetchone()
+    return row[0] if row else None

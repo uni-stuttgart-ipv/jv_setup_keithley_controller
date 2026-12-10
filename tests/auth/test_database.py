@@ -153,3 +153,33 @@ class TestLookupHelpers:
     def test_email_exists_false(self, isolated_db):
         from solarjv_analyzer.auth.database import email_exists
         assert not email_exists("no@test.com")
+
+
+class TestEmailCase:
+    """Addresses are case-insensitive. Registration keeps what was typed, so
+    every lookup must compare both sides lowered — a one-sided `.lower()`
+    made `St.Name@Uni.de` unfindable and registrable twice."""
+
+    def _register_mixed_case(self):
+        register_user("St.Name@Uni.de", "First", "Last", "st123456",
+                      "pass123", "pass123")
+
+    def test_email_exists_ignores_case(self):
+        from solarjv_analyzer.auth.database import email_exists
+        self._register_mixed_case()
+        assert email_exists("St.Name@Uni.de")
+        assert email_exists("st.name@uni.de")
+        assert email_exists("  ST.NAME@UNI.DE ")
+
+    def test_forgot_password_lookup_ignores_case(self):
+        from solarjv_analyzer.auth.database import account_matches
+        self._register_mixed_case()
+        assert account_matches("st123456", "st.name@uni.de")
+        assert account_matches("st123456", "St.Name@Uni.de")
+        assert not account_matches("st123456", "other@uni.de")
+        assert not account_matches("someone", "st.name@uni.de")
+
+    def test_reset_password_ignores_case(self):
+        self._register_mixed_case()
+        reset_password("st123456", "st.name@uni.de", "newpass1")
+        assert authenticate_user("st123456", "newpass1")

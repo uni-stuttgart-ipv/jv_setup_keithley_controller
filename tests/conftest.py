@@ -40,7 +40,7 @@ def ideal_linear_cell_data() -> dict:
     
     Metrics are based on the equation: I_proc = 0.1 - 0.1*V
     - Voc: 1.0 V
-    - Isc: 0.1 A
+    - Isc: 0.1 A, reported as 100.0 mA
     - Vmpp: 0.5 V
     - Imax: 0.05 A
     - FF: 25.0
@@ -66,7 +66,7 @@ def ideal_linear_cell_data() -> dict:
             "Vmpp": 500.0,
             "Jmpp": 50.0,
             "Pmpp": 25.0,   # 0.5V × 0.05A = 0.025W = 25mW
-            "Isc": 0.1,
+            "Isc": 100.0,   # 0.1 A, reported in mA
             "Rsh": 10.0,  
             "Rs": 10.0,   
             "A": 1.0,
@@ -124,7 +124,7 @@ def hysteresis_cell_data() -> dict:
             "Vmpp": 550.0,
             "Jmpp": 55.0,
             "Pmpp": 30.25,      # 0.55V × 0.055A = 0.03025W = 30.25mW
-            "Isc": 0.11,         # From the averaged curve
+            "Isc": 110.0,        # 0.11 A from the averaged curve, in mA
         }
     }
 
@@ -214,7 +214,7 @@ def q2_cell_data() -> dict:
     
     Equation: I_proc = 0.1 + 0.1*V
     - Voc: -1.0 V (where I=0)
-    - Isc: 0.1 A (where V=0) 
+    - Isc: 0.1 A (where V=0), reported as 100.0 mA
     - Vmpp: -0.5 V
     - Imax: 0.05 A
     - FF: 25.0
@@ -240,7 +240,7 @@ def q2_cell_data() -> dict:
             "Vmpp": 500.0,  # Magnitude (will be negative in Q2, reports as positive)
             "Jmpp": 50.0,   # Magnitude
             "Pmpp": 25.0,   # 0.5V × 0.05A = 0.025W = 25mW
-            "Isc": 0.1,     # Magnitude
+            "Isc": 100.0,   # Magnitude, 0.1 A in mA
         }
     }
 

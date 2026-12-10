@@ -267,7 +267,13 @@ is silent:
    parses like any other but has no `[[ANALYSIS]]` block, so it used to be
    merged into the report as that channel's measurement, without metrics and
    without any marker. The browser row stays, marked Aborted, so the operator
-   can still see what was stopped.
+   can still see what was stopped. **"Aborted" is not "partial":** the sweep
+   is one blocking `:READ?` (AUDIT C3), so an abort is usually noticed only
+   after every point has arrived. The procedure records
+   `sweep_complete` (all expected points received), and a complete sweep is
+   kept and merged; only an incomplete one — or one whose completeness is
+   unknown — is deleted. Tests: `tests/gui/test_abort_resume_scenarios.py`,
+   `tests/procedures/test_jv_procedure.py`.
 
 The button's label and its `clicked` connection are set together in
 `_set_run_control()`. They were previously assigned in five places and drifted:

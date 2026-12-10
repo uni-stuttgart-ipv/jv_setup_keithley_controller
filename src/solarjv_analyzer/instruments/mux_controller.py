@@ -81,7 +81,7 @@ class MuxController:
             # `is_mux_alive()` treats a missing `ser` attribute as alive, for
             # the simulated doubles, but reads `is_open` when one is present.
             logger.error(
-                "MUX write failed on %s — the adapter appears to have "
+                "MUX write failed on %s - the adapter appears to have "
                 "disconnected. Closing the port so it can be reopened.",
                 self.port,
             )

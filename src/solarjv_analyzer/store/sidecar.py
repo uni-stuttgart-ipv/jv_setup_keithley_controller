@@ -353,7 +353,7 @@ def flush_before_exit(parent=None, timeout_s: float = 60.0) -> bool:
     if not outstanding:
         return True
 
-    logger.info(f"Publishing {outstanding} staged file(s) before exit…")
+    logger.info(f"Publishing {outstanding} staged file(s) before exit...")
     progress = QtWidgets.QProgressDialog(
         f"Saving {outstanding} file(s) to the store…\n\n"
         "This finishes writing your results to S: so they are filed under "

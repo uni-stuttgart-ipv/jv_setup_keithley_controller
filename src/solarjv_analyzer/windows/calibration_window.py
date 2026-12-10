@@ -24,6 +24,7 @@ from solarjv_analyzer.instruments.instrument_manager import InstrumentManager
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
 from solarjv_analyzer.utils.directory_manager import DirectoryManager
 from solarjv_analyzer.store.finalize import published_file
+from solarjv_analyzer.utils.report_format import DATA_FLOAT_FORMAT, current_column
 from solarjv_analyzer.gui.style import BASE_STYLESHEET, FONT_FAMILY
 from solarjv_analyzer.gui.calibration_style import (
     calibration_stylesheet, load_design_fonts, label_font,
@@ -172,7 +173,10 @@ class CalibrationWindow(QtWidgets.QMainWindow):
     calibration_passed = QtCore.pyqtSignal(object)
     logged_out = QtCore.pyqtSignal()
 
-    DEFAULT_TARGET_ISC = 0.0596
+    # Milliamps, matching `compute_jv_metrics`. Every readout on this
+    # screen was already mA; only this box was amperes, so the operator
+    # typed 0.0596 and read back "Target: 59.6 mA" underneath it.
+    DEFAULT_TARGET_ISC = 59.6
     DEFAULT_TARGET_JSC = 14.9
     # 1% — the reference cell is a calibrated standard, so a wider band
     # passes drifts that should be investigated rather than accepted.
@@ -457,9 +461,10 @@ class CalibrationWindow(QtWidgets.QMainWindow):
 
         # Two-column grid of labelled fields (design layout)
         self.spin_target_isc = QtWidgets.QDoubleSpinBox()
-        self.spin_target_isc.setDecimals(4)
+        self.spin_target_isc.setDecimals(2)
+        self.spin_target_isc.setMaximum(100000.0)
         self.spin_target_isc.setValue(self.DEFAULT_TARGET_ISC)
-        self.spin_target_isc.setSuffix("  A")
+        self.spin_target_isc.setSuffix("  mA")
 
         self.spin_tolerance = QtWidgets.QDoubleSpinBox()
         self.spin_tolerance.setValue(self.DEFAULT_TOLERANCE)
@@ -660,7 +665,9 @@ class CalibrationWindow(QtWidgets.QMainWindow):
         return card
 
     def _update_target_line(self):
-        self._target_line.setPos(-abs(self.spin_target_isc.value()))
+        """The plot's left axis is labelled 'A' and is fed the procedure's raw
+        current, so this is the one place the mA target converts back."""
+        self._target_line.setPos(-abs(self.spin_target_isc.value()) / 1000.0)
 
     def _on_plot_mouse_moved(self, evt):
         """Crosshair follows the mouse with a live V/I readout box."""
@@ -762,11 +769,10 @@ class CalibrationWindow(QtWidgets.QMainWindow):
 
     def _refresh_measurement_targets(self):
         """Recompute target / MAX / MIN annotations from the parameters."""
-        target_a = self.spin_target_isc.value()
+        t_ma = self.spin_target_isc.value()
         tol = self.spin_tolerance.value() / 100.0
         area = self.spin_area.value() or 1.0
 
-        t_ma = target_a * 1000.0
         self.lbl_target_isc.setText(f"Target: {t_ma:.1f} mA")
         self.lbl_isc_range.setText(
             f"MAX: {t_ma * (1 + tol):.1f}   MIN: {t_ma * (1 - tol):.1f}"
@@ -777,15 +783,20 @@ class CalibrationWindow(QtWidgets.QMainWindow):
             f"MAX: {t_jsc * (1 + tol):.1f}   MIN: {t_jsc * (1 - tol):.1f}"
         )
 
-    def _update_measurement_card(self, measured_isc_a: float, measured_jsc: float):
-        """Push a finished measurement into the % of target displays."""
-        target_a = self.spin_target_isc.value()
+    def _update_measurement_card(self, measured_isc_ma: float, measured_jsc: float):
+        """Push a finished measurement into the % of target displays.
+
+        Both currents are milliamps, so Target Jsc is a plain division by the
+        area — the x1000 that used to sit here was converting the target out
+        of amperes.
+        """
+        target_ma = self.spin_target_isc.value()
         area = self.spin_area.value() or 1.0
-        if target_a > 0:
-            pct = abs(measured_isc_a) / target_a * 100.0
+        if target_ma > 0:
+            pct = abs(measured_isc_ma) / target_ma * 100.0
             self.lbl_isc_pct.setText(f"{pct:.1f}%")
             self.isc_target_bar.setValue(int(max(0, min(100, pct))))
-            t_jsc = target_a * 1000.0 / area
+            t_jsc = target_ma / area
             pct_j = abs(measured_jsc) / t_jsc * 100.0 if t_jsc > 0 else 0.0
             self.lbl_jsc_pct.setText(f"{pct_j:.1f}%")
             self.jsc_target_bar.setValue(int(max(0, min(100, pct_j))))
@@ -1008,13 +1019,13 @@ class CalibrationWindow(QtWidgets.QMainWindow):
 
         if self._handed_off:
             logger.info(
-                "Calibration window closing after hand-off — instruments and "
+                "Calibration window closing after hand-off - instruments and "
                 "session stay with the main window."
             )
             event.accept()
             return
 
-        logger.info("Calibration window close requested — performing safety shutdown.")
+        logger.info("Calibration window close requested - performing safety shutdown.")
 
         # Publish this operator's calibration report before tearing down. Not
         # on the hand-off path above: that close is the app moving to the main
@@ -1023,7 +1034,7 @@ class CalibrationWindow(QtWidgets.QMainWindow):
         try:
             from solarjv_analyzer import store
             if not store.flush_before_exit(self):
-                logger.info("Close cancelled — files still to be published.")
+                logger.info("Close cancelled - files still to be published.")
                 event.ignore()
                 return
         except Exception as exc:                      # noqa: BLE001
@@ -1178,7 +1189,7 @@ class CalibrationWindow(QtWidgets.QMainWindow):
                 'Step Size': f"{procedure.step_size} V",
                 'Sweep Rate': f"{procedure.sweep_rate} V/s",
                 'Device Area': f"{procedure.device_area} cm²",
-                'Target Isc': f"{self.spin_target_isc.value() * 1000:.1f} mA",
+                'Target Isc': f"{self.spin_target_isc.value():.1f} mA",
                 'Tolerance': f"{self.spin_tolerance.value()} %",
                 'Compliance Current': f"{procedure.compliance_current} A",
                 'User Name': procedure.user_name,
@@ -1190,7 +1201,7 @@ class CalibrationWindow(QtWidgets.QMainWindow):
                 params['Compliance-Clipped Points (excluded)'] = str(n_clipped)
 
             analysis = {
-                'Isc': (metrics.get('Isc', 0), 'A'),
+                'Isc': (metrics.get('Isc', 0), 'mA'),
                 'Jsc': (metrics.get('Jsc', 0), 'mA/cm²'),
                 'Voc': (metrics.get('Voc', 0), 'mV'),
                 'FF': (metrics.get('FF', 0), '%'),
@@ -1236,13 +1247,19 @@ class CalibrationWindow(QtWidgets.QMainWindow):
                     f.write(f"{key},{formatted},{unit}\n")
                 f.write("\n")
 
+                # Same column rule as the J-V reports (audit D1): current
+                # density, labelled with its unit. This wrote amperes under
+                # a plain "J" label.
+                label, values = current_column(
+                    data['Current (A)'], procedure.device_area)
                 f.write("[[ MEASUREMENT DATA ]]\n")
                 f.write("channel,1,1\n")
                 f.write("direction,Forward,Forward\n")
-                f.write("value,V,J\n")
+                f.write(f"value,V,{label}\n")
 
-                for i in range(len(data['Voltage (V)'])):
-                    f.write(f",{data['Voltage (V)'][i]},{data['Current (A)'][i]}\n")
+                for voltage, value in zip(data['Voltage (V)'], values):
+                    f.write(f",{DATA_FLOAT_FORMAT % voltage},"
+                            f"{DATA_FLOAT_FORMAT % value}\n")
 
             logger.info(f"Calibration report saved: {filepath}")
 
@@ -1323,10 +1340,13 @@ class CalibrationWindow(QtWidgets.QMainWindow):
             else:
                 metrics = raw
 
+            # Milliamps, as `compute_jv_metrics` reports it — the same unit
+            # the Target Isc box below is entered in, so the comparison is a
+            # plain subtraction and Jsc a plain division.
             measured_isc = metrics.get("Isc", 0.0)
 
             area_val = self.spin_area.value()
-            measured_jsc = (measured_isc / area_val) * 1000 if area_val > 0 else 0
+            measured_jsc = (measured_isc / area_val) if area_val > 0 else 0
 
             target_isc = self.spin_target_isc.value()
             tolerance_pct = self.spin_tolerance.value()
@@ -1334,7 +1354,7 @@ class CalibrationWindow(QtWidgets.QMainWindow):
             diff = abs(measured_isc - target_isc)
             limit = target_isc * (tolerance_pct / 100.0)
 
-            self.lbl_measured_isc.setText(f"{measured_isc * 1000:.2f} mA")
+            self.lbl_measured_isc.setText(f"{measured_isc:.2f} mA")
             self.lbl_measured_jsc.setText(f"{measured_jsc:.2f} mA/cm²")
             self._update_measurement_card(measured_isc, measured_jsc)
 
@@ -1401,9 +1421,9 @@ class CalibrationWindow(QtWidgets.QMainWindow):
 
         message = (
             f"<b>Measurement out of tolerance!</b><br><br>"
-            f"Measured Isc: <b>{measured_val * 1000:.2f} mA</b><br>"
+            f"Measured Isc: <b>{measured_val:.2f} mA</b><br>"
             f"Measured Jsc: <b>{measured_jsc:.2f} mA/cm²</b><br>"
-            f"Target Isc: <b>{target_val * 1000:.2f} mA</b><br>"
+            f"Target Isc: <b>{target_val:.2f} mA</b><br>"
             f"Diff: <b>{pct_diff:+.1f}%</b><br><br>"
             f"<i>Hint: {hint}</i>"
         )

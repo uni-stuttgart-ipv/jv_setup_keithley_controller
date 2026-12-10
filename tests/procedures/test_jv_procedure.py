@@ -127,3 +127,34 @@ class TestDataColumns:
             "Quadrant",
         ]
         assert all(isinstance(unit, str) for _name, unit in labels)
+
+
+# ---------------------------------------------------------------------------
+# Completeness is recorded by the procedure, not inferred from the abort flag.
+# ---------------------------------------------------------------------------
+def _run_execute_with(monkeypatch, *, all_points_received, abort_requested):
+    from solarjv_analyzer.procedures.jv_procedure import JVProcedure
+    proc = JVProcedure()
+    proc.mux = None
+    monkeypatch.setattr(proc, "_configure_instrument", lambda: 141)
+    monkeypatch.setattr(proc, "_execute_sweep",
+                        lambda total, channel: all_points_received)
+    monkeypatch.setattr(proc, "_finalize_analysis", lambda channel: None)
+    monkeypatch.setattr(proc, "should_stop", lambda: abort_requested)
+    proc.execute()
+    return proc
+
+
+def test_a_sweep_that_finishes_before_the_abort_is_complete(monkeypatch):
+    """Abort can only be noticed after the single blocking :READ? returns
+    (audit C3), so 'aborted' does not imply 'incomplete'. All 141 points
+    arrived: the procedure must say so, or the controller deletes it."""
+    proc = _run_execute_with(monkeypatch, all_points_received=True,
+                             abort_requested=True)
+    assert proc.sweep_complete is True
+
+
+def test_a_sweep_cut_short_by_an_abort_is_incomplete(monkeypatch):
+    proc = _run_execute_with(monkeypatch, all_points_received=False,
+                             abort_requested=True)
+    assert proc.sweep_complete is False

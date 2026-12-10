@@ -524,17 +524,10 @@ class ForgotPasswordDialog(QtWidgets.QDialog):
             self._show_fp_error("Please fill in both fields."); return
 
         # Verify identity
-        from .database import _connect
-        conn = _connect()
-        try:
-            cur = conn.execute(
-                "SELECT id FROM users WHERE username = ? AND email = ?",
-                (uname, email.lower()))
-            if cur.fetchone() is None:
-                self._show_fp_error("No account found with that ID and email.")
-                return
-        finally:
-            conn.close()
+        from .database import account_matches
+        if not account_matches(uname, email):
+            self._show_fp_error("No account found with that ID and email.")
+            return
 
         # Send OTP
         from .email_service import send_otp

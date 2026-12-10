@@ -181,3 +181,48 @@ def test_closing_aborts_a_quick_jv_on_either_card(window, app, monkeypatch):
     assert ("abort", "spo") in joined, "SPO's Quick JV was not aborted"
     assert ("abort", "mpp") in joined, "MPP's Quick JV was not aborted"
     assert ("wait", "mpp") in joined, "MPP's Quick JV thread was not joined"
+
+
+def test_the_hold_uses_the_instrument_tab_s_sense_mode(window, monkeypatch):
+    """`SpoProcedure.startup()` sends `*RST`, which leaves the Keithley
+    2-wire, then sets :SYST:RSEN from its own `sense_mode` parameter. If
+    `start_spo` does not pass the Instrument tab's choice, a cell wired with
+    Kelvin leads is held at Vmpp minus the lead drop, for the whole hold."""
+    controller = window.controller
+    window.instr_tab.sense_mode.setCurrentText("4-wire")
+    captured = {}
+
+    class _Recorder:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    class _Signal:
+        def connect(self, slot):
+            pass
+
+    class _Worker:
+        def __init__(self, procedure):
+            self.results_ready = self.status_changed = _Signal()
+            self.run_finished = self.run_failed = _Signal()
+
+        def start(self):
+            pass
+
+    manager = window.instrument_manager
+    monkeypatch.setattr(manager, "connect_keithley", lambda **kw: None)
+    monkeypatch.setattr(manager, "connect_mux", lambda **kw: None)
+    monkeypatch.setattr(controller, "_keithley_usable", lambda context: True)
+    monkeypatch.setattr(controller.spo_widget, "has_valid_hold_voltage",
+                        lambda: True)
+    monkeypatch.setattr(controller.spo_widget, "start_spo", lambda: None)
+    monkeypatch.setattr(
+        "solarjv_analyzer.gui.app_controller.SpoProcedure", _Recorder)
+    monkeypatch.setattr(
+        "solarjv_analyzer.gui.app_controller.SpoWorker", _Worker)
+
+    controller.is_busy = False
+    controller.start_spo()
+    controller.spo_running = controller.is_busy = False
+
+    assert captured, "start_spo never built a procedure"
+    assert captured.get("sense_mode") == "4-wire"

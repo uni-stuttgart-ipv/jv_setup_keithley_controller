@@ -33,6 +33,18 @@ from .widgets.analysis_panel import AnalysisPanel
 from .widgets.combined_tab import CombinedTab
 from .app_controller import AppController
 from .style import BASE_STYLESHEET
+from .theme import MPP_POWER_COLOR, MPP_VOLTAGE_COLOR, SecondYAxis
+
+
+def _signed_mv(volts) -> str:
+    """Format a voltage chip in millivolts, keeping the sign.
+
+    Vmpp is signed and a p-i-n cell legitimately tracks negative, so "+" is
+    forced: an unsigned readout beside a negative one looks like a bug.
+    """
+    if not isinstance(volts, (int, float)):
+        return "— mV"
+    return f"{volts * 1000.0:+.1f} mV"
 
 # SPO is a self-contained, optional module: if the spo/ package is removed,
 # the JV application must still compile and run (SPO mode is simply hidden).
@@ -535,7 +547,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             }
         """
 
-        self._mode_btn_jvspo = QtWidgets.QPushButton("JV + SPO")
+        self._mode_btn_jvspo = QtWidgets.QPushButton("JV + MPP")
         self._mode_btn_jvspo.setCheckable(True)
         self._mode_btn_jvspo.setChecked(True)
         self._mode_btn_jvspo.setCursor(QtCore.Qt.PointingHandCursor)
@@ -734,7 +746,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         mpp_button_layout.addWidget(self.mpp_abort_button)
 
         # Combined-mode buttons
-        self.combined_run_button = QtWidgets.QPushButton("Run JV + SPO")
+        self.combined_run_button = QtWidgets.QPushButton("Run JV + MPP")
         self.combined_run_button.setObjectName("QueueButton")
         self.combined_run_button.setCursor(QtCore.Qt.PointingHandCursor)
         self.combined_abort_button = QtWidgets.QPushButton("Abort")
@@ -860,27 +872,17 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # Wrap the SPO view in the same Plot|Log frame as every other graph
         # area, so Advanced→SPO has a log page too — it previously had none,
         # because this widget replaces the whole JV display when it is shown.
-        self.spo_display = QtWidgets.QWidget()
-        spo_display_layout = QtWidgets.QVBoxLayout(self.spo_display)
-        spo_display_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.spo_log_panel = LogPanel()
-        self.spo_graph_tab_bar, spo_tab_row = self._make_plot_log_switch(
-            self.spo_log_panel, self._on_spo_graph_tab_changed)
-        spo_display_layout.addLayout(spo_tab_row)
-
-        self.spo_graph_stack = QtWidgets.QStackedWidget()
-        self.spo_graph_stack.addWidget(self.spo_widget)      # page 0
-        self.spo_graph_stack.addWidget(self.spo_log_panel)   # page 1
-        spo_display_layout.addWidget(self.spo_graph_stack, stretch=1)
-
+        (self.spo_display, self.spo_log_panel, self.spo_graph_tab_bar,
+         self.spo_graph_stack) = self._wrap_in_plot_log(self.spo_widget)
         self.spo_display.hide()
         legacy_layout.addWidget(self.spo_display)
 
-        self.mpp_display = QtWidgets.QWidget()
-        mpp_display_layout = QtWidgets.QVBoxLayout(self.mpp_display)
-        mpp_display_layout.setContentsMargins(0, 0, 0, 0)
-        mpp_display_layout.addWidget(self.mpp_widget)
+        # Wrap the MPP view in the same Plot|Log frame as every other graph
+        # area. Like SPO's, this widget replaces the whole J-V display while
+        # it is showing, so without its own page an operator in MPP mode had
+        # nowhere to read a warning the run had just logged.
+        (self.mpp_display, self.mpp_log_panel, self.mpp_graph_tab_bar,
+         self.mpp_graph_stack) = self._wrap_in_plot_log(self.mpp_widget)
         self.mpp_display.hide()
         # Parented here, beside the SPO view. Built without this it was an
         # orphan top-level widget: MPP mode would have shown nothing, and
@@ -1063,15 +1065,41 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         return container
 
     def _log_panels(self):
-        """Every live log page: JV+SPO, Advanced/JV, Advanced/SPO."""
+        """Every live log page: JV+MPP, Advanced/JV, Advanced/SPO, Advanced/MPP.
+
+        One handler feeds all of them (see `log_panel.install_root_handler`),
+        so a panel missing from this list is one that never gets detached at
+        shutdown — it keeps receiving records into a half-destroyed widget.
+        """
         return [panel for panel in (getattr(self, name, None) for name in
-                                    ("log_panel", "jv_log_panel", "spo_log_panel"))
+                                    ("log_panel", "jv_log_panel",
+                                     "spo_log_panel", "mpp_log_panel"))
                 if panel is not None]
 
-    def _on_spo_graph_tab_changed(self, index: int):
-        self.spo_graph_stack.setCurrentIndex(index)
-        if index == 1:
-            self.spo_log_panel.mark_seen()
+    def _wrap_in_plot_log(self, graph):
+        """`graph` and a log page of its own behind a Plot|Log switch.
+
+        For the SPO and MPP views, which replace the whole J-V display while
+        they are shown and so would otherwise have nowhere to read the log.
+        Returns (display, log_panel, tab_bar, stack).
+        """
+        display = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(display)
+        layout.setContentsMargins(0, 0, 0, 0)
+        log_panel = LogPanel()
+        stack = QtWidgets.QStackedWidget()
+
+        def show_page(index):
+            stack.setCurrentIndex(index)
+            if index == 1:
+                log_panel.mark_seen()
+
+        tab_bar, tab_row = self._make_plot_log_switch(log_panel, show_page)
+        layout.addLayout(tab_row)
+        stack.addWidget(graph)        # page 0
+        stack.addWidget(log_panel)    # page 1
+        layout.addWidget(stack, stretch=1)
+        return display, log_panel, tab_bar, stack
 
     def _on_jv_graph_tab_changed(self, index: int):
         self.jv_graph_stack.setCurrentIndex(index)
@@ -1136,39 +1164,44 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
         h_splitter.addWidget(jv_panel)
 
-        # -- Right: SPO Power vs Time -------------------------------------
-        spo_panel = QtWidgets.QWidget()
-        spo_layout = QtWidgets.QVBoxLayout(spo_panel)
-        spo_layout.setContentsMargins(6, 8, 12, 8)
-        spo_layout.setSpacing(4)
+        # -- Right: MPP Power & Tracked Voltage vs Time -------------------
+        mpp_panel = QtWidgets.QWidget()
+        mpp_layout = QtWidgets.QVBoxLayout(mpp_panel)
+        mpp_layout.setContentsMargins(6, 8, 12, 8)
+        mpp_layout.setSpacing(4)
 
-        spo_heading_row = QtWidgets.QWidget()
-        spo_heading_row.setFixedHeight(HEADING_H)
-        spo_heading_layout = QtWidgets.QHBoxLayout(spo_heading_row)
-        spo_heading_layout.setContentsMargins(0, 0, 0, 0)
-        spo_heading_layout.setSpacing(10)
-        spo_heading_layout.addWidget(_heading("SPO Power vs Time"))
-        spo_heading_layout.addStretch()
+        mpp_heading_row = QtWidgets.QWidget()
+        mpp_heading_row.setFixedHeight(HEADING_H)
+        mpp_heading_layout = QtWidgets.QHBoxLayout(mpp_heading_row)
+        mpp_heading_layout.setContentsMargins(0, 0, 0, 0)
+        mpp_heading_layout.setSpacing(10)
+        mpp_heading_layout.addWidget(_heading("MPP Power vs Time"))
+        mpp_heading_layout.addStretch()
 
         # Live metrics as compact chips inside the heading row (keeps both
         # panels' vertical structure identical).
         #
-        # Channel and Hold come first: they say what this SPO phase is doing —
-        # which channel the JV phase picked as best, and the voltage it is
-        # being held at — which the operator cannot otherwise tell in combined
-        # mode, since the app chooses the channel rather than the user. The
-        # hold voltage is shown signed, because Vmpp is signed and a p-i-n
-        # cell legitimately holds negative.
-        self.combined_spo_channel = ShrinkableLabel("—")
-        self.combined_spo_hold = ShrinkableLabel("— mV")
-        self.combined_spo_mean = ShrinkableLabel("— mW")
-        self.combined_spo_drift = ShrinkableLabel("— %")
-        self.combined_spo_elapsed = ShrinkableLabel("— s")
-        for caption, lbl in (("Channel", self.combined_spo_channel),
-                             ("Hold", self.combined_spo_hold),
-                             ("Mean", self.combined_spo_mean),
-                             ("Drift", self.combined_spo_drift),
-                             ("Elapsed", self.combined_spo_elapsed)):
+        # Channel and Start come first: they say what this MPP phase is doing
+        # — which channel the JV phase picked as best, and the Vmpp it seeded
+        # the tracker with — which the operator cannot otherwise tell in
+        # combined mode, since the app chooses the channel rather than the
+        # user. Both voltages are shown SIGNED, because Vmpp is signed and a
+        # p-i-n cell legitimately tracks negative.
+        #
+        # Tracked is the one readout SPO had no use for: watching it pull
+        # away from Start is how you tell a working tracker from a stuck one.
+        self.combined_mpp_channel = ShrinkableLabel("—")
+        self.combined_mpp_start = ShrinkableLabel("— mV")
+        self.combined_mpp_tracked = ShrinkableLabel("— mV")
+        self.combined_mpp_power = ShrinkableLabel("— mW")
+        self.combined_mpp_drift = ShrinkableLabel("— %")
+        self.combined_mpp_elapsed = ShrinkableLabel("— s")
+        for caption, lbl in (("Channel", self.combined_mpp_channel),
+                             ("Start", self.combined_mpp_start),
+                             ("Tracked", self.combined_mpp_tracked),
+                             ("Power", self.combined_mpp_power),
+                             ("Drift", self.combined_mpp_drift),
+                             ("Elapsed", self.combined_mpp_elapsed)):
             cap = ShrinkableLabel(f"{caption}:")
             cap.setStyleSheet(
                 "font-size: 11px; color: #71787b; background: transparent;"
@@ -1179,36 +1212,47 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             )
             # The chips must not dictate the panel's minimum width. A plain
             # QLabel reports its full text width as minimumSizeHint(), which
-            # inflates the SPO panel's minimum and pushes the splitter off
-            # 50/50. ShrinkableLabel (above) reports a zero-width minimum, and
-            # the horizontal "Maximum" policy caps the preferred width at the
-            # text width — so the chips render in full when there is room and
+            # inflates the panel's minimum and pushes the splitter off 50/50.
+            # ShrinkableLabel (above) reports a zero-width minimum, and the
+            # horizontal "Maximum" policy caps the preferred width at the text
+            # width — so the chips render in full when there is room and
             # shrink gracefully (rather than clipping) when the splitter needs
-            # the space. ("Ignored" is NOT usable: its sizeHint becomes zero,
-            # so the trailing addStretch() collapses the chips to zero width
-            # and hides the text entirely.)
+            # the space. Six chips rather than SPO's five makes this matter
+            # more, not less. ("Ignored" is NOT usable: its sizeHint becomes
+            # zero, so the trailing addStretch() collapses the chips to zero
+            # width and hides the text entirely.)
             for chip in (cap, lbl):
                 chip.setSizePolicy(
                     QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Preferred
                 )
-            spo_heading_layout.addWidget(cap)
-            spo_heading_layout.addWidget(lbl)
-        spo_layout.addWidget(spo_heading_row)
+            mpp_heading_layout.addWidget(cap)
+            mpp_heading_layout.addWidget(lbl)
+        mpp_layout.addWidget(mpp_heading_row)
 
-        self.combined_spo_plot = pg.PlotWidget()
-        self.combined_spo_plot.setBackground('#ffffff')
-        self.combined_spo_plot.setLabel('bottom', 'Time', units='s')
-        self.combined_spo_plot.setLabel('left', 'Power', units='mW')
-        self.combined_spo_curve = self.combined_spo_plot.plot(
-            [], [], pen=pg.mkPen(color='#053a46', width=2)
+        self.combined_mpp_plot = pg.PlotWidget()
+        self.combined_mpp_plot.setBackground('#ffffff')
+        self.combined_mpp_plot.setLabel('bottom', 'Time', units='s')
+        self.combined_mpp_plot.setLabel('left', 'Power', units='mW')
+        self.combined_mpp_curve = self.combined_mpp_plot.plot(
+            [], [], pen=pg.mkPen(color=MPP_POWER_COLOR, width=2)
         )
-        spo_layout.addWidget(self.combined_spo_plot, stretch=1)
-        h_splitter.addWidget(spo_panel)
+        # The tracked voltage on its own axis, exactly as the standalone MPP
+        # view draws it. `release()` in closeEvent hands the ViewBox back —
+        # see SecondYAxis for why that is not optional.
+        self.combined_mpp_voltage_axis = SecondYAxis(
+            self.combined_mpp_plot, "Tracked", units="V",
+            color=MPP_VOLTAGE_COLOR)
+        self.combined_mpp_voltage_curve = \
+            self.combined_mpp_voltage_axis.add_item(pg.PlotCurveItem(
+                pen=pg.mkPen(MPP_VOLTAGE_COLOR, width=2,
+                             style=QtCore.Qt.DashLine)))
+        mpp_layout.addWidget(self.combined_mpp_plot, stretch=1)
+        h_splitter.addWidget(mpp_panel)
 
         # Identical axis geometry on both canvases.
         from solarjv_analyzer.gui.theme import style_plot
         style_plot(self.plot_widget.plot)
-        style_plot(self.combined_spo_plot.getPlotItem())
+        style_plot(self.combined_mpp_plot.getPlotItem())
 
         h_splitter.setSizes([500, 500])  # force equal initial widths
         h_splitter.setStretchFactor(0, 1)
@@ -1457,9 +1501,24 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             ):
                 return
 
-        # Guard running JV queue or Quick JV
-        jv_busy = getattr(self.controller, 'is_busy', False) and not getattr(
-            self.controller, 'spo_running', False
+        if getattr(self.controller, 'mpp_running', False):
+            if not self._confirm_abort_mpp(
+                "An MPP measurement is currently running.\n\n"
+                "Logging out will abort it and save the partial data. Continue?"
+            ):
+                return
+
+        # Guard running JV queue or Quick JV.
+        #
+        # `is_busy` is True during an MPP phase as well, and the branch below
+        # answers it with `manager.abort()` — which RAISES when no sweep is
+        # running. During the tracking phase the queue is long since drained,
+        # so logging out hit an unhandled exception in a Qt slot and the
+        # logout simply did not happen.
+        jv_busy = (
+            getattr(self.controller, 'is_busy', False)
+            and not getattr(self.controller, 'spo_running', False)
+            and not getattr(self.controller, 'mpp_running', False)
         )
         quick_jv_running = (
             hasattr(self, 'spo_param_tab')
@@ -1500,16 +1559,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         """Handle window close (X button): safely abort any running
         measurement, turn off Keithley output, and disconnect instruments
         before the process exits."""
-        logger.info("Window close requested — performing safety shutdown.")
-
-        # Hand the MPP plot's second ViewBox back before the window goes: a
-        # child widget's closeEvent is not called when its parent closes, and
-        # a ViewBox left in pyqtgraph's registry crashes the next window build.
-        if MPP_AVAILABLE and hasattr(self.mpp_widget, "release"):
-            try:
-                self.mpp_widget.release()
-            except Exception as exc:                  # noqa: BLE001
-                logger.debug(f"MPP plot release failed: {exc}")
+        logger.info("Window close requested - performing safety shutdown.")
 
         # Get this operator's results onto the store BEFORE anything is torn
         # down. The store folder is named after the signed-in user, so a file
@@ -1518,11 +1568,32 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         try:
             from solarjv_analyzer import store
             if not store.flush_before_exit(self):
-                logger.info("Close cancelled — files still to be published.")
+                logger.info("Close cancelled - files still to be published.")
                 event.ignore()
                 return
         except Exception as exc:                      # noqa: BLE001
             logger.warning(f"Could not flush the store before closing: {exc}")
+
+        # Hand the hand-made ViewBoxes back, now that the close is certain: a
+        # child widget's closeEvent is not called when its parent closes, and
+        # a ViewBox left in pyqtgraph's registry crashes the next window
+        # build. This sits AFTER the flush check on purpose — `release()` is
+        # one-way, so doing it above meant that an operator who declined to
+        # publish kept the window but lost the tracked-voltage axis for the
+        # rest of the session, with no error to explain it.
+        if MPP_AVAILABLE and hasattr(self.mpp_widget, "release"):
+            try:
+                self.mpp_widget.release()
+            except Exception as exc:                  # noqa: BLE001
+                logger.debug(f"MPP plot release failed: {exc}")
+
+        # The combined view owns a second one. It is NOT behind MPP_AVAILABLE:
+        # the combined tab is part of the main window and is built whether or
+        # not the optional mpp/ package is installed.
+        try:
+            self.combined_mpp_voltage_axis.release()
+        except Exception as exc:                      # noqa: BLE001
+            logger.debug(f"Combined MPP plot release failed: {exc}")
 
         # Stop feeding the log page first. A worker thread that logs during the
         # shutdown below would otherwise emit into a half-destroyed widget
@@ -1793,16 +1864,35 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
     # Mode Switching (JV Sweep <-> SPO)
     # -------------------------------------------------------------------------
 
-    def _confirm_abort_spo(self, message: str) -> bool:
-        """Ask for confirmation, then abort the running SPO test if accepted."""
-        reply = QtWidgets.QMessageBox.question(
-            self, "SPO Running", message,
+    def _ask_yes_no(self, title: str, message: str) -> bool:
+        """A Yes/No question that defaults to No."""
+        return QtWidgets.QMessageBox.question(
+            self, title, message,
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.No
-        )
-        if reply != QtWidgets.QMessageBox.Yes:
+        ) == QtWidgets.QMessageBox.Yes
+
+    def _confirm_abort_spo(self, message: str) -> bool:
+        """Ask for confirmation, then abort the running SPO test if accepted."""
+        if not self._ask_yes_no("SPO Running", message):
             return False
         self.controller.abort_spo()
+        return True
+
+    def _confirm_abort_mpp(self, message: str) -> bool:
+        """Ask for confirmation, then abort the running MPP run if accepted.
+
+        Routes through `abort_combined` when the tracker is the second phase
+        of a combined run: that path waits for the worker and lets the finish
+        handler write the report, where `abort_mpp` alone would leave the
+        combined state set.
+        """
+        if not self._ask_yes_no("MPP Running", message):
+            return False
+        if getattr(self.controller, "_combined_mode", False):
+            self.controller.abort_combined()
+        else:
+            self.controller.abort_mpp()
         return True
 
     def _jv_is_busy(self) -> bool:
@@ -1814,7 +1904,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         else. Nothing is driving the instruments while paused, so switching
         view is safe; the run control repaints itself for the new view.
         """
-        if getattr(self.controller, 'spo_running', False):
+        if (getattr(self.controller, 'spo_running', False)
+                or getattr(self.controller, 'mpp_running', False)):
             return False
         manager = getattr(self.controller, 'manager', None)
         try:
@@ -1930,6 +2021,10 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         self._on_filename_changed(self.file_panel.filename_input.text())
 
     def _enter_mpp_mode(self):
+        # Show the plot, whichever page was left selected — the same thing
+        # Advanced/JV does on entry.
+        self.mpp_graph_tab_bar.setCurrentIndex(0)
+        self.mpp_graph_stack.setCurrentIndex(0)
         self._update_mpp_save_directory()
         self._set_file_panel_spo_mode(True)
         if MPP_AVAILABLE:
@@ -1985,7 +2080,14 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             or getattr(self.controller, 'spo_running', False)
         )
         self.queue_button.setEnabled(self._filename_valid and not busy)
-        self.combined_run_button.setEnabled(self._filename_valid and not busy)
+        # MPP_AVAILABLE is part of the gate, not just a modal at click time:
+        # the combined tab is the landing view, and the convention here (see
+        # the MPP and SPO mode buttons) is that a control for a module that
+        # is not installed is disabled and says why.
+        self.combined_run_button.setEnabled(
+            self._filename_valid and not busy and MPP_AVAILABLE)
+        if not MPP_AVAILABLE:
+            self.combined_run_button.setToolTip("MPP module is not installed.")
 
         # Re-evaluate every mode's own start button.
         #
@@ -2407,14 +2509,14 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self._last_hardware_state = state
             keithley_ok, mux_ok = state
             logger.info(
-                "Hardware status — Keithley: %s (%s%s); MUX: %s (%s%s)%s",
+                "Hardware status - Keithley: %s (%s%s); MUX: %s (%s%s)%s",
                 "connected" if keithley_ok else "NOT connected",
                 status.get('keithley_port', '?'),
                 f", {status['keithley_description']}" if status.get('keithley_description') else "",
                 "connected" if mux_ok else "NOT connected",
                 status.get('mux_port', '?'),
                 f", {status['mux_description']}" if status.get('mux_description') else "",
-                f" — {status['mux_error']}" if status.get('mux_error') else "",
+                f" - {status['mux_error']}" if status.get('mux_error') else "",
             )
         self.update_instrument_lights(status)
 
@@ -2529,24 +2631,38 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         return self.queue_button, self.abort_button
 
     def in_combined_view(self) -> bool:
-        """True when the JV+SPO (side-by-side) tab is the one on screen."""
+        """True when the JV+MPP (side-by-side) tab is the one on screen."""
         try:
             return self.sidebar_mode_tabs.currentIndex() == 0
         except Exception:
             return False
 
+    def _show_combined_report_chips(self, metrics, times, start_v, tracked_text):
+        """Fill the combined tab's chips from a loaded SPO or MPP report."""
+        channel = metrics.get("channel")
+        self.combined_mpp_channel.setText(
+            str(int(channel)) if isinstance(channel, (int, float)) else "—")
+        self.combined_mpp_start.setText(_signed_mv(start_v))
+        self.combined_mpp_tracked.setText(tracked_text)
+        self.combined_mpp_power.setText(
+            f"{metrics.get('mean_power_mw', 0.0):.2f} mW")
+        self.combined_mpp_drift.setText(
+            f"{metrics.get('drift_percent', 0.0):+.2f} %")
+        self.combined_mpp_elapsed.setText(f"{times[-1]:.1f} s")
+
     def load_spo_report_into_combined(self, path: str) -> bool:
-        """Draw a saved SPO report on the JV+SPO tab's own SPO panel.
+        """Draw a saved SPO report on the combined tab's panel.
 
-        The combined tab has its own Power-vs-Time canvas and its own metric
-        chips, separate from the Advanced SPO view. Opening a file from here
-        should fill THAT panel — throwing the operator over to Advanced would
-        move them away from the tab they were working in.
+        Kept after the tab switched to MPP: combined runs wrote SPO reports
+        until this release, and opening one should still show something
+        rather than falling through to the J-V parser and failing twice.
 
-        Note the units: this canvas is labelled mW and is fed mW during a live
-        run, while the Advanced SPO widget works in W. `parse_report` returns
-        W (already sign-corrected), so it is scaled here.
+        Only the power trace is drawn — an SPO hold has no tracked voltage —
+        and the Tracked chip says so. Note the units: `SpoWidget.parse_report`
+        returns W where this canvas is mW.
         """
+        if not SPO_AVAILABLE:
+            return False
         from solarjv_analyzer.spo.spo_widget import SpoWidget
 
         try:
@@ -2555,24 +2671,54 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             logger.debug(f"Not a loadable SPO report ({path}): {exc}")
             return False
 
-        powers_mw = [p * 1000.0 for p in powers_w]
-        self.combined_spo_curve.setData(times, powers_mw)
-        self.combined_spo_plot.autoRange()
+        self.combined_mpp_curve.setData(times, [p * 1000.0 for p in powers_w])
+        self.combined_mpp_voltage_curve.setData([], [])
+        self.combined_mpp_plot.autoRange()
 
-        channel = metrics.get("channel")
-        self.combined_spo_channel.setText(
-            str(int(channel)) if isinstance(channel, (int, float)) else "—")
-        hold_v = metrics.get("hold_voltage_v")
-        self.combined_spo_hold.setText(
-            f"{hold_v * 1000.0:.0f} mV" if isinstance(hold_v, (int, float)) else "— mV")
-        self.combined_spo_mean.setText(
-            f"{metrics.get('mean_power_mw', 0.0):.2f} mW")
-        self.combined_spo_drift.setText(
-            f"{metrics.get('drift_percent', 0.0):.2f} %")
-        self.combined_spo_elapsed.setText(f"{times[-1]:.1f} s")
+        self._show_combined_report_chips(
+            metrics, times, metrics.get("hold_voltage_v"),
+            tracked_text="held")                        # SPO does not track
+
+        logger.info(f"Loaded SPO report into the combined view: {path}")
+        return True
+
+    def load_mpp_report_into_combined(self, path: str) -> bool:
+        """Draw a saved MPP report on the JV+MPP tab's own MPP panel.
+
+        The combined tab has its own canvas and its own metric chips, separate
+        from the Advanced MPP view. Opening a file from here should fill THAT
+        panel — throwing the operator over to Advanced would move them away
+        from the tab they were working in.
+
+        Units line up without conversion here: this canvas is labelled mW,
+        and `parse_report` already returns mW, sign-corrected to generated
+        power. (The SPO loader this replaced DID have to scale, because
+        SpoWidget.parse_report returns W — worth knowing if the two are ever
+        read side by side.)
+        """
+        if not MPP_AVAILABLE:
+            return False
+        from solarjv_analyzer.mpp.mpp_widget import MppWidget
+
+        try:
+            times, powers_mw, voltages, metrics = MppWidget.parse_report(path)
+        except (OSError, ValueError) as exc:
+            logger.debug(f"Not a loadable MPP report ({path}): {exc}")
+            return False
+
+        self.combined_mpp_curve.setData(times, powers_mw)
+        self.combined_mpp_voltage_curve.setData(times, voltages)
+        self.combined_mpp_plot.autoRange()
+        self.combined_mpp_voltage_axis.sync()
+
+        # Tracked = the last tracked voltage, not the start one: on a
+        # finished report the pair tells you how far the tracker travelled.
+        self._show_combined_report_chips(
+            metrics, times, metrics.get("start_voltage_v"),
+            tracked_text=_signed_mv(voltages[-1] if voltages else None))
 
         logger.info(
-            f"Loaded SPO report into the JV+SPO view: {path} "
+            f"Loaded MPP report into the JV+MPP view: {path} "
             f"({len(times)} points)")
         return True
 
@@ -2680,7 +2826,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # pg.PlotWidget, so it needs getPlotItem().
         for label, item in (
             ("JV", self.plot_widget.plot),
-            ("SPO", self.combined_spo_plot.getPlotItem()),
+            ("MPP", self.combined_mpp_plot.getPlotItem()),
         ):
             path = f"{base}_{label}.png"
             try:

@@ -98,3 +98,9 @@ CHANNEL_COLORS = {
 
 # Shown for a channel outside 1-6 (should not happen; grey rather than crash).
 CHANNEL_COLOR_FALLBACK = "#64748b"
+
+# MPP / SPO live-plot traces. Defined here because TWO views draw them — the
+# standalone MPP widget and the combined tab's panel — and they must read as
+# one instrument.
+MPP_POWER_COLOR = "#053a46"
+MPP_VOLTAGE_COLOR = "#c2410c"

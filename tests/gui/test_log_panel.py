@@ -191,7 +191,7 @@ def test_every_view_has_the_same_plot_log_switch(window):
     """Advanced used to show pymeasure's own Log tab (different chrome, no
     filter) and Advanced→SPO had no log at all."""
     for bar in (window.graph_tab_bar, window.jv_graph_tab_bar,
-                window.spo_graph_tab_bar):
+                window.spo_graph_tab_bar, window.mpp_graph_tab_bar):
         assert [bar.tabText(i) for i in range(bar.count())] == ["Plot", "Log"]
         assert bar.objectName() == "GraphTabBar"
 
@@ -199,10 +199,11 @@ def test_every_view_has_the_same_plot_log_switch(window):
         "pymeasure's LogWidget is still around"
 
 
-def test_all_three_log_pages_show_the_same_record(window):
+def test_every_log_page_shows_the_same_record(window):
     logging.getLogger("solarjv_analyzer.test.shared").info("one stream")
 
-    for panel in (window.log_panel, window.jv_log_panel, window.spo_log_panel):
+    for panel in (window.log_panel, window.jv_log_panel,
+                  window.spo_log_panel, window.mpp_log_panel):
         assert "one stream" in panel.view.toPlainText()
 
 
@@ -224,6 +225,32 @@ def test_the_advanced_spo_view_has_a_log_page(window):
     window.spo_graph_tab_bar.setCurrentIndex(1)
 
     assert window.spo_graph_stack.currentWidget() is window.spo_log_panel
+
+
+def test_the_advanced_mpp_view_has_a_log_page(window):
+    """MPP was the one view built without a log page. Its widget replaces the
+    whole J-V display area while active, so an operator in MPP mode had
+    nowhere to see a warning the run had just logged."""
+    window._on_mode_button_click(1)
+    window.mpp_mode_button.setChecked(True)
+    window._show_mode("mpp")
+    window.mpp_graph_tab_bar.setCurrentIndex(1)
+
+    assert window.mpp_graph_stack.currentWidget() is window.mpp_log_panel
+
+
+def test_entering_mpp_mode_shows_the_plot_not_the_log(window):
+    """Whichever page was left showing, arriving at a view shows its plot —
+    as Advanced/JV already does."""
+    window._on_mode_button_click(1)
+    window.mpp_mode_button.setChecked(True)
+    window._show_mode("mpp")
+    window.mpp_graph_tab_bar.setCurrentIndex(1)       # leave it on Log
+
+    window._show_mode("mpp")                          # come back
+
+    assert window.mpp_graph_tab_bar.currentIndex() == 0
+    assert window.mpp_graph_stack.currentWidget() is window.mpp_widget
 
 
 def test_one_handler_serves_every_panel(window):

@@ -98,7 +98,10 @@ class JVProcedure(Procedure):
     line_frequency = FloatParameter("Line Frequency", units="Hz", default=50.0)
 
     # Analysis (4-Probe)
-    contact_threshold = FloatParameter("Contact Threshold", units="A", default=0.001)
+    # 100 nA: between an empty holder (134 pA, measured) and the weakest real
+    # cell seen (3 eV absorber, 1.6 uA). The old 1 mA gated every
+    # wide-bandgap cell. The Analysis tab's default must match this.
+    contact_threshold = FloatParameter("Contact Threshold", units="A", default=1e-7)
     lateral_factor = FloatParameter("4-Probe Lateral Factor", default=1.0)
     probe_spacing = FloatParameter("4-Probe Spacing", units="um", default=2290)
     sample_thickness = FloatParameter("Sample Thickness", units="um", default=500)
@@ -136,6 +139,11 @@ class JVProcedure(Procedure):
         self._expected_voltages = []
         self.analysis_results = {}
         self._last_metrics = None
+        # True once every expected point came back from the instrument. Read
+        # by the controller when a sweep ends ABORTED: the sweep is one
+        # blocking :READ? (audit C3), so an abort usually lands after the
+        # data is complete, and "aborted" must not be taken to mean "partial".
+        self.sweep_complete = False
 
         # Internal state
         self._total_points = 0
@@ -544,7 +552,7 @@ class JVProcedure(Procedure):
             self.compliance_clipped_points = n_clipped
             logger.warning(
                 f"{n_clipped} point(s) at the compliance limit "
-                f"({compliance_a} A) suppressed — clamped by the instrument, "
+                f"({compliance_a} A) suppressed - clamped by the instrument, "
                 "not measurements of the cell. Reduce the start voltage or "
                 "raise compliance."
             )
@@ -663,7 +671,7 @@ class JVProcedure(Procedure):
         try:
             channel = int(self.active_channel)
             mode = "Single (Forward only)" if self.single_sweep_mode else "Dual (Forward + Reverse)"
-            logger.info(f"Channel {channel}: {self.start_voltage}V → {self.stop_voltage}V, "
+            logger.info(f"Channel {channel}: {self.start_voltage}V -> {self.stop_voltage}V, "
                        f"step={self.step_size}V, rate={self.sweep_rate}V/s, mode={mode}")
 
             # Select MUX channel
@@ -677,6 +685,7 @@ class JVProcedure(Procedure):
             self._currents = []
 
             success = self._execute_sweep(total_points, channel)
+            self.sweep_complete = bool(success)
 
             if not success and not self.should_stop():
                 raise RuntimeError(f"Sweep incomplete: {len(self._voltages)}/{total_points}")
@@ -778,7 +787,7 @@ class JVProcedure(Procedure):
                         f"Excluding {n_clip} compliance-clamped point(s) from analysis."
                     )
                 if v_clean.size == 0:
-                    logger.error("All points at compliance — no valid data to analyse.")
+                    logger.error("All points at compliance - no valid data to analyse.")
                     return
 
                 metrics = compute_jv_metrics(
@@ -799,7 +808,7 @@ class JVProcedure(Procedure):
                         f"EFF={metrics.get('EFF', 0):.2f}%, "
                         f"FF={metrics.get('FF', 0):.2f}%, "
                         f"Voc={metrics.get('Voc', 0):.2f}mV, "
-                        f"Jsc={metrics.get('Jsc', 0):.3f}mA/cm²")
+                        f"Jsc={metrics.get('Jsc', 0):.3f}mA/cm2")
 
             else:
                 # Dual sweep mode — split into Forward and Reverse FIRST
@@ -824,7 +833,7 @@ class JVProcedure(Procedure):
                         "compliance-clamped point(s) from analysis."
                     )
                 if fwd_v.size == 0 or rev_v.size == 0:
-                    logger.error("A full branch was at compliance — no valid data.")
+                    logger.error("A full branch was at compliance - no valid data.")
                     return
 
                 forward_metrics = compute_jv_metrics(
@@ -858,12 +867,12 @@ class JVProcedure(Procedure):
                         f"EFF={forward_metrics.get('EFF', 0):.2f}%, "
                         f"FF={forward_metrics.get('FF', 0):.2f}%, "
                         f"Voc={forward_metrics.get('Voc', 0):.2f}mV, "
-                        f"Jsc={forward_metrics.get('Jsc', 0):.3f}mA/cm²")
+                        f"Jsc={forward_metrics.get('Jsc', 0):.3f}mA/cm2")
                 logger.info(f"Channel {channel} - Reverse: "
                         f"EFF={reverse_metrics.get('EFF', 0):.2f}%, "
                         f"FF={reverse_metrics.get('FF', 0):.2f}%, "
                         f"Voc={reverse_metrics.get('Voc', 0):.2f}mV, "
-                        f"Jsc={reverse_metrics.get('Jsc', 0):.3f}mA/cm²")
+                        f"Jsc={reverse_metrics.get('Jsc', 0):.3f}mA/cm2")
 
         except Exception as e:
             logger.warning(f"Analysis failed: {e}")

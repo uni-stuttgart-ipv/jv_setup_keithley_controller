@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-≥3.8-blue.svg" alt="Python" />
-  <img src="https://img.shields.io/badge/tests-468%20passed-brightgreen.svg" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-499%20passed-brightgreen.svg" alt="Tests" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="Platform" />
 </p>
@@ -32,15 +32,18 @@
 10. [Analysis-Settings Field Wiring (audit note)](#analysis-settings-field-wiring-audit-note)
 11. [SPO — Set‑Point Operation](#spo--set‑point-operation)
 12. [MPP — Maximum Power Point Tracking](#mpp--maximum-power-point-tracking)
-13. [The shared Hold Voltage card](#the-shared-hold-voltage-card)
-14. [Commissioning a lab PC](#commissioning-a-lab-pc)
-15. [Testing](#testing)
-16. [Building Standalone Applications](#building-standalone-applications)
-17. [Project Structure](#project-structure)
-18. [Configuration](#configuration)
-19. [Data Format](#data-format)
-20. [Development Guide](#development-guide)
-21. [License](#license)
+13. [JV + MPP — the combined run](#jv--mpp--the-combined-run)
+14. [The shared MPP settings](#the-shared-mpp-settings)
+15. [The shared Hold Voltage card](#the-shared-hold-voltage-card)
+16. [The live log](#the-live-log)
+17. [Commissioning a lab PC](#commissioning-a-lab-pc)
+18. [Testing](#testing)
+19. [Building Standalone Applications](#building-standalone-applications)
+20. [Project Structure](#project-structure)
+21. [Configuration](#configuration)
+22. [Data Format](#data-format)
+23. [Development Guide](#development-guide)
+24. [License](#license)
 
 ---
 
@@ -48,7 +51,11 @@
 
 **SolarJV Analyzer** is a Python-based, PyQt5 graphical application for automated, multi-channel **J–V (current–voltage) sweep characterisation**, **MPP (maximum power point) tracking** and **SPO (Set‑Point Operation) long-term stability testing** of solar cells. It provides a complete experimental pipeline: from instrument control to real-time visualisation, on-the-fly solar cell metric extraction, and structured data export.
 
-The Advanced tab offers three measurement modes — **JV Sweep**, **MPP** and **SPO** — sharing one instrument stack, one output pipeline and one Hold Voltage card.
+The landing tab runs **JV + MPP** as one combined experiment: sweeps on every
+selected channel, then maximum-power-point tracking on whichever channel won,
+seeded with that channel's signed Vmpp. The Advanced tab offers the same three
+modes standalone — **JV Sweep**, **MPP** and **SPO** — sharing one instrument
+stack, one output pipeline, one Hold Voltage card and one Plot | Log switch.
 
 The software interfaces directly with a **Keithley 2400 SourceMeter** and a **6‑channel multiplexer** to measure up to six solar cells sequentially in a single experimental run. It supports **dual-direction sweeps** (forward + reverse) for hysteresis analysis and **device architecture selection** (n‑i‑p / p‑i‑n) with quadrant-agnostic metric computation.
 
@@ -79,6 +86,7 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **Rs / Rsh Extraction** | Voltage-span-selected local slope regression (±max(2·step, 25 mV)) at V=Voc (Rs) and V=0 (Rsh) |
 | **SPO Metrics** | Mean power, standard deviation, drift percentage, energy yield (trapezoidal integration), peak/trough power |
 | **MPP Tracking** | Perturb-and-observe tracker with bounded excursion; reports drift, probe count, direction flips and clamp hits |
+| **Combined JV + MPP** | One button: sweep every selected channel, rank them, then track the best one from its own measured Vmpp — no hand-typed start voltage |
 
 ### Data Management & UI
 
@@ -89,6 +97,8 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **Crash-Safe SPO / MPP Logging** | Every sample is flushed to disk immediately with `fsync` — a crash never loses previously recorded data, and an interrupted MPP run's journal is promoted to a real report |
 | **Atomic Report Store** | Reports reach the shared store only when complete: write `.part` → fsync → close → rename, reconciled by a file watcher plus a periodic sweep |
 | **Shared Hold Voltage Card** | One widget serves MPP and SPO — Manual or Quick JV, every field with a unit selector that converts rather than relabels |
+| **Shared MPP Settings** | One widget serves the standalone MPP tab and the combined tab, so the nine tracker settings and their defaults are defined once |
+| **Plot \| Log everywhere** | Every graph area carries the same switch in the same place, with an unread marker when a warning arrives while the plot is showing |
 | **User Authentication** | SQLite-backed login system with Argon2id password hashing, registration, password reset, and timestamped session logs |
 | **Directory Management** | Automatic `Base/Username/Date/{Calibration\|JV\|MPP\|SPO}/` folder structure, where `Username` is the **application login** — see [Data storage and attribution](#data-storage-and-attribution) |
 | **Filename Validation** | Execution buttons are gated on a non-empty filename prefix — prevents orphaned data files |
@@ -103,6 +113,7 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **Persistent Action Bar** | Show all / Hide all / Clear all / Open controls visible in both views |
 | **Channel Colour Badges** | Vibrant channel indicators in the action bar matching plot curve colours |
 | **Architecture Badge** | n‑i‑p / p‑i‑n indicator in the action bar |
+| **Plot \| Log switch** | The same centred pill bar above every graph area — JV+MPP, Advanced/JV, Advanced/SPO, Advanced/MPP — so switching view never moves the log or changes how it looks |
 | **Dynamic Selection Highlight** | Row selection in the analysis matrix highlights in the selected channel's exact plot colour |
 
 ---
@@ -183,20 +194,20 @@ landed in the right folder.
 ┌──────────────┐     ┌─────────────────┐     ┌──────────────────────┐
 │   Login      │────▶│   Calibration   │────▶│   Main Analyzer      │
 │   Dialog     │     │   Window        │     │   Window             │
-│  (auth.db)   │     │  (reference     │     │  (J-V Sweeps + SPO)  │
+│  (auth.db)   │     │  (reference     │     │  (J-V + MPP / SPO)   │
 │              │     │   cell check)   │     │                      │
 └──────────────┘     └─────────────────┘     └──────────────────────┘
                                                        │
                           ┌────────────────────────────┼────────────────────────────┐
                           │                            │                            │
                    ┌──────▼──────┐            ┌───────▼───────┐           ┌────────▼────────┐
-                   │  JV Sweep   │            │  SPO Testing   │           │   File Loading  │
+                   │  JV Sweep   │            │  MPP / SPO     │           │   File Loading  │
                    │  (PyMeasure │            │  (QThread      │           │   & Analysis    │
-                   │   Manager)  │            │   Worker)      │           │   Restoration   │
+                   │   Manager)  │            │   Workers)     │           │   Restoration   │
                    └──────┬──────┘            └───────┬───────┘           └────────┬────────┘
                           │                            │                            │
                    ┌──────▼──────┐            ┌───────▼───────┐           ┌────────▼────────┐
-                   │ JVProcedure │            │ SpoProcedure   │           │  AppController  │
+                   │ JVProcedure │            │ Mpp/SpoProcedure│          │  AppController  │
                    │ (Keithley   │            │ (inherits      │           │  (parse, merge, │
                    │  staircase  │            │  JVProcedure)  │           │   format, load) │
                    │  sweep)     │            │                │           │                 │
@@ -229,6 +240,8 @@ Main GUI Thread (PyQt5 event loop)
     ├── JV Sweeps → PyMeasure Manager → Worker threads (blocking I/O safe)
     │
     ├── SPO Runs  → SpoWorker (QThread subclass, custom lifecycle)
+    │
+    ├── MPP Runs  → MppWorker (same shape; drives the P&O tracker)
     │
     └── All data emitted back via Qt signals (pyqtSignal) — thread-safe
 ```
@@ -326,10 +339,12 @@ hatch run start
 1. **Login** — Authenticate with University ID and password (Ctrl+Shift+A reveals Register / Forgot Password)
 2. **Calibration** — Mandatory reference cell check. Can be skipped only for emergency data recovery
 3. **Main Window** — Configure sweep parameters, select channels, enter filename, run measurements
-4. **Advanced modes** — Switch the main window to **JV + SPO**, **SPO** or
-   **MPP** for stability testing; the Hold Voltage card can locate the hold
-   point with a Quick JV first
-5. **Logout** — Disconnects instruments, ends session, returns to login
+4. **JV + MPP** — The landing tab. One button sweeps the selected channels
+   and then tracks the best one, seeded with its own Vmpp
+5. **Advanced modes** — Switch to standalone **JV Sweep**, **MPP** or **SPO**;
+   there the Hold Voltage card can locate the start point with a Quick JV
+   first
+6. **Logout** — Disconnects instruments, ends session, returns to login
 
 ---
 
@@ -369,7 +384,7 @@ against first principles without reading the source.
 | **Series Resistance** | Rs | Ω | Same estimator evaluated at V = Voc. Skipped (∞) when Voc is NaN. |
 | **Shunt Resistivity** | ρ (Rho_shunt) | Ω·cm | Bulk shunt resistivity derived from the shunt resistance and the 4-probe geometry: ρ = Rsh × A / t, where A is the device area and t the sample thickness (R = ρ·t/A inverted). Reported as ∞ when Rsh is ∞ or no thickness is supplied. |
 | **Sheet Resistance** | Rsq | Ω/sq | In-plane sheet resistance ρ / t scaled by the **4-probe lateral factor** (the finite-lateral-extent correction): Rsq = ρ / t × lateral_factor. Reported as ∞ when ρ is ∞. |
-| **Contact gate** | — | — | `contact_threshold` is a minimum \|Isc\|. When \|Isc\| falls below it, the cell is judged a failed contact or dark and **all derived performance metrics are reported as NaN** (unknown) with a warning, rather than as if the cell were healthy. Disabled when the threshold is 0. |
+| **Contact gate** | — | — | `contact_threshold` is a minimum \|Isc\| (default **100 nA**). When \|Isc\| falls below it, the cell is judged a failed contact or dark and the metrics that **claim power generation — EFF, FF, Vmpp, Jmpp, Pmpp — are reported as NaN** (unknown) with a warning. Isc, Jsc, Rsh, Rho_shunt and Rsq are still reported: Rsh is what tells a shunted cell from an empty holder. Voc and Rs are also kept, unless \|Isc\| is at the noise floor (`noise_current_a`, 1 nA): then there is no photocurrent, any zero crossing is noise, so Voc is NaN and Rs (the slope at Voc) is ∞. Disabled when the threshold is 0. |
 | **Device Area** | A | cm² | User-supplied. |
 | **Incident Power** | Pin | mW/cm² | User-supplied (100 = 1 sun, AM1.5G). |
 
@@ -426,7 +441,7 @@ audited against the backend. The result:
 
 | Field | Effect on measurement / core metrics | Notes |
 |-------|--------------------------------------|-------|
-| **Contact Threshold** | Yes (gating) | Minimum \|Isc\|. Below it, the cell is treated as a failed contact / dark cell and all derived metrics are suppressed to NaN. |
+| **Contact Threshold** | Yes (gating) | Minimum \|Isc\|, default 0.1 µA (100 nA) — between an empty holder (~134 pA) and the weakest real cell measured (3 eV absorber, 1.6 µA). Below it, the cell is treated as a failed contact / dark cell: EFF, FF, Vmpp, Jmpp and Pmpp are NaN; Isc, Jsc and Rsh are still reported (see *Contact gate* above). |
 | **Sample Thickness** | Derived only | Feeds `Rho_shunt = Rsh·A/t` and `Rsq = ρ/t`. Does **not** affect Voc/Jsc/FF/EFF/Rs/Rsh or the sweep itself. |
 | **4-Probe Lateral Factor** | Derived only | Scales the reported sheet resistance `Rsq = ρ/t × lateral_factor`. Does **not** affect the measurement or core metrics. |
 | **4-Probe Spacing** | **None** | Belongs to a standalone 4-point-probe instrument (collinear-probe geometry). This analyzer never performs a 4-point-probe V/I read — it derives resistance from the J-V curve via the Keithley — so this value is recorded as metadata only and has no effect on any calculation. |
@@ -564,10 +579,102 @@ the full time series with a `Phase` column marking `baseline` / `probe`.
 
 ---
 
+## JV + MPP — the combined run
+
+The landing tab is one experiment in two phases, driven by a single **Run
+JV + MPP** button.
+
+1. **Sweep** — a J‑V sweep on every selected channel, forward and reverse
+   unless Single Sweep Mode is ticked. These are ordinary queued sweeps and
+   file themselves in the `JV` folder.
+2. **Rank** — every (channel, direction) that produced finite, usable metrics
+   competes on efficiency, then |Vmpp|, then Jsc. Both directions are
+   considered, so a channel whose forward sweep failed can still win on its
+   reverse. If nothing produced an analysable result the run is **refused**,
+   not continued with a made-up voltage.
+3. **Track** — the winner's **signed** Vmpp seeds `MppProcedure`, which runs
+   on that channel and files into the `MPP` folder as `MPP_…` (journal) and
+   `MPP_report_…`.
+
+### Why the seeding matters
+
+This is the reason the combined workflow exists. One probe step is 10 mV and a
+cycle takes about 90 s at the default settings, so a five-minute run travels
+roughly 30 mV in total. A tracker started 100 mV from the maximum never
+reaches it — and still writes a report that looks entirely plausible. Letting
+the sweep choose the start voltage removes the one input most likely to be
+wrong.
+
+### What the combined phase inherits
+
+| Setting | Source |
+|---------|--------|
+| Start voltage, channel | the J‑V phase's winner (signed Vmpp) |
+| Device area, compliance, architecture | this tab's own J‑V Parameters |
+| Incident power | the Analysis tab |
+| Sense mode | the Instrument tab — the same one the sweep used |
+| The nine tracker settings | this tab's MPP Settings group |
+
+All of them are **snapshotted when you press Run**, never re-read mid-run.
+The fields are locked during a run as well, but the snapshot is the guarantee
+and the lock is only the affordance.
+
+> Sense mode is in that list for a physical reason. `*RST` leaves the Keithley
+> 2-wire; a sweep taken with Kelvin leads that seeded a tracker running
+> without them would apply a start voltage off by I × lead resistance —
+> against a 10 mV probe step.
+
+### The panel
+
+Power on the left axis, tracked voltage on a second right-hand axis, and six
+readouts: **Channel · Start · Tracked · Power · Drift · Elapsed**. Start is
+the seeded Vmpp, Tracked is where the tracker is now, and both are signed.
+Watching them separate is how you tell a working tracker from a stuck one.
+
+`Open` on this tab reads back an MPP report, and still reads the SPO reports
+that combined runs wrote before this release.
+
+---
+
+## The shared MPP settings
+
+The standalone MPP tab and the combined tab need the same nine tracker
+settings with the same defaults. They get them from **one** widget,
+`gui/widgets/mpp_settings_group.py`:
+
+| Field | Default | Units |
+|-------|---------|-------|
+| Run Time | 5 | min / s / h |
+| Probe Step | 10 | mV / V |
+| Probe Interval | 60 | s / min |
+| Data Interval | 10 | s / min |
+| Probe Points | 3 | — |
+| Averages per Point | 10 | — |
+| Max Excursion | 300 | mV / V |
+| Noise Threshold | off, 2 | % |
+| Pre-conditioning | 5 | s / min |
+
+The two tabs keep **separate values** — editing a combined run's settings
+never reaches into a standalone run's — but the defaults exist in one place,
+so they cannot drift apart after the first time somebody tunes one of them. A
+test fails if they ever do.
+
+The group carries no start voltage and no channel selector: the standalone tab
+adds a Hold Voltage card and a channel selector of its own, and the combined
+tab gets both from the sweep that runs first. It lives under `gui/widgets/`
+rather than in `mpp/` because `mpp/` is optional and the combined tab is part
+of the main window.
+
+---
+
 ## The shared Hold Voltage card
 
-MPP and SPO use **one** widget (`gui/widgets/vmpp_card.py`) for setting the
-hold / start voltage. It has two modes:
+The **standalone** MPP and SPO tabs use **one** widget
+(`gui/widgets/vmpp_card.py`) for setting the hold / start voltage. The
+combined JV + MPP tab deliberately has no card — the sweep supplies the start
+voltage, and a card there would offer a second answer to a settled question.
+
+It has two modes:
 
 **Manual** — just the voltage box and its unit selector.
 
@@ -596,6 +703,30 @@ preserved — switching Compliance from mA to A cannot silently mean 180 A.
 selected → the card's own fields; Manual selected → the J–V Parameters tab,
 because in Manual the card shows nothing to read. Incident power always comes
 from the Analysis tab.
+
+---
+
+## The live log
+
+Every view shows a **Plot | Log** pill bar in the same place above its graph
+area, backed by its own `LogPanel`. The four pages — JV+MPP, Advanced/JV,
+Advanced/SPO and Advanced/MPP — show the same stream, because one handler on
+the root logger feeds all of them (`gui/widgets/log_panel.py`,
+`install_root_handler`). A handler per panel would mean a formatting pass per
+panel per record, and one more handler left on the root logger every time the
+re-login loop builds a window.
+
+The tab is marked **Log •** in the error colour when a warning or error
+arrives while you are looking at the plot, and clears when you read it. MPP
+and SPO both replace the whole J‑V display area while active, so without a
+page of their own an operator in those modes had nowhere to see what the run
+had just reported.
+
+Arriving at a view always shows its plot, whichever page was selected last.
+
+> Adding a view means adding its panel to `_log_panels()`. That list is what
+> gets detached at shutdown, and a panel missing from it keeps receiving
+> records into a half-destroyed widget.
 
 ---
 
@@ -633,7 +764,7 @@ be in place before the first account can be created.
 
 ## Testing
 
-The project has a comprehensive test suite: **468 tests across 45 files**, covering the analysis pipeline, SPO and MPP metrics, the report store, auth and e-mail, hardware protocol logic, and the GUI's wiring. Two dedicated *scientific-correctness* suites (`tests/analysis/test_scientific_correctness.py`, `tests/spo/test_spo_scientific_correctness.py`) verify every metric against analytic ground truth derived from the single-diode model — expected values are never transcribed from the implementation's own output.
+The project has a comprehensive test suite: **499 tests across 46 files**, covering the analysis pipeline, SPO and MPP metrics, the report store, auth and e-mail, hardware protocol logic, and the GUI's wiring. Two dedicated *scientific-correctness* suites (`tests/analysis/test_scientific_correctness.py`, `tests/spo/test_spo_scientific_correctness.py`) verify every metric against analytic ground truth derived from the single-diode model — expected values are never transcribed from the implementation's own output.
 
 Three kinds of test are worth knowing about before adding code:
 
@@ -644,10 +775,16 @@ Three kinds of test are worth knowing about before adding code:
   `os.rename` on a path under the store root. They parse the source with
   `ast`, so a regression is caught wherever it is written, not only on a path
   some test happens to execute.
-* **Characterisation tests** (`tests/gui/test_spo_card_contract.py` and
-  friends) pinned the SPO tab's observable behaviour *before* its Hold Voltage
-  card was replaced by the shared widget, so the refactor could be shown to
-  preserve behaviour.
+* **Characterisation tests** (`tests/gui/test_spo_card_contract.py`,
+  `tests/gui/test_mpp_tab.py`) pin a tab's observable behaviour *before* a
+  shared widget is extracted out of it, so the refactor can be shown to
+  preserve behaviour rather than asserted to.
+* **Run-state guard tests** (`tests/gui/test_combined_mpp.py`) assert that
+  nothing returns the window to idle while a tracker is running. Every "is
+  anything running?" check in the controller goes through one
+  `_second_phase_running()`; when each spelled the question for itself, the
+  idle watchdog unlocked the window about 6 s into a tracking run and disabled
+  Abort on an instrument that was still sourcing.
 
 GUI tests need an X server. On a headless box: `xvfb-run -a pytest tests/`.
 
@@ -727,7 +864,7 @@ jv_setup_keithley_controller/
 │   │   └── login_dialog.py             # Dark-themed split-screen login UI
 │   ├── gui/
 │   │   ├── jv_analyzer_window.py       # Main window (layout, mode toggle, signals)
-│   │   ├── app_controller.py           # Experiment queue, file I/O, SPO lifecycle
+│   │   ├── app_controller.py           # Experiment queue, file I/O, run lifecycles
 │   │   ├── style.py                    # Centralised colour palette, CSS constants
 │   │   └── widgets/
 │   │       ├── analysis_panel.py       # Full-width matrix table (per-channel metrics)
@@ -737,9 +874,10 @@ jv_setup_keithley_controller/
 │   │       ├── file_panel.py           # Filename prefix, directory, validation
 │   │       ├── log_panel.py            # Live run log
 │   │       ├── vmpp_card.py            # SHARED Hold Voltage card (MPP + SPO)
+│   │       ├── mpp_settings_group.py   # SHARED MPP settings (standalone + combined)
+│   │       ├── combined_tab.py         # JV + MPP: sweep params + MPP settings
 │   │       ├── unit_field.py           # Number + unit selector, converts on change
 │   │       ├── single_channel_selector.py
-│   │       ├── combined_tab.py
 │   │       ├── toggle_switch.py        # iOS-style animated toggle switch
 │   │       └── channel_pinout.py
 │   ├── instruments/
@@ -773,14 +911,15 @@ jv_setup_keithley_controller/
 │   ├── setup_smtp_credential.py        # Store the SMTP password in the OS vault
 │   ├── smtp_local_config.example.py    # Template — copy, fill in, never committed
 │   └── repro_window_crash.py           # Window build/destroy loop (crash hunting)
-├── tests/                              # 468 tests, 45 files
+├── tests/                              # 499 tests, 46 files
 │   ├── conftest.py                     # Shared fixtures (synthetic I-V curves)
 │   ├── analysis/                       # Metrics + scientific correctness
 │   ├── spo/                            # SPO metrics, report, raw-sample discard
 │   ├── mpp/                            # Tracking algorithm
 │   ├── store/                          # Publisher, sweeper, sidecar, AST contracts
 │   ├── auth/                           # User DB + e-mail service
-│   ├── gui/                            # Mode switching, wiring, card contracts
+│   ├── gui/                            # Mode switching, wiring, card contracts,
+│   │                                   #   the combined JV+MPP run, log pages
 │   ├── instruments/ procedures/ utils/ config/ tools/
 │   └── test_app_controller.py, test_session.py
 ├── pyproject.toml                     # Build config (Hatchling), Briefcase settings
@@ -835,9 +974,17 @@ Channel,EFF (%),FF (%),Voc (mV),...
 [[ MEASUREMENT DATA ]]
 channel,1,1,...
 direction,Forward,Forward,...
-value,V,J,...
-,0.0000,-15.0000,...
+value,V,J (mA/cm2),...
+,0,-15.000123,...
 ```
+
+The data column is current density in **mA/cm²**, computed from the run's
+Device Area, and its label carries the unit. Values are written to 8
+significant figures, so dark and low-current sweeps keep their precision. If
+a sweep's area is unknown, the raw current is written under `I (A)` rather than
+guessing an area. Reports written before 2026-12-07 label the column plain `J`
+and hold **A** (dual sweep, calibration) or **mA** (single sweep) — never mA/cm²;
+the app tells them apart by the recorded Isc when it reopens them.
 
 SPO reports use an additional block:
 
@@ -888,12 +1035,19 @@ Time (s),Voltage (V),Current (A),Power (mW)
 
 - **Singleton `DirectoryManager`** — one instance across the entire application
 - **SPO and MPP are optional** — both packages are imported behind `try/except ImportError` guards; the JV application runs without either
-- **One shared card, two tabs** — MPP and SPO both embed `VmppCard`; it owns
-  the Quick JV run, and `device_settings()` decides whether area/compliance
-  come from the card or the J–V Parameters tab
+- **One shared card, two tabs** — the standalone MPP and SPO tabs both embed
+  `VmppCard`; it owns the Quick JV run, and `device_settings()` decides
+  whether area/compliance come from the card or the J–V Parameters tab
+- **One shared settings group, two tabs** — `MppSettingsGroup` is embedded by
+  the standalone MPP tab and the combined tab. Defaults are defined once;
+  values stay separate
+- **One question, one answer** — `_second_phase_running()` is the only place
+  that decides whether SPO or MPP is measuring. Spelling that test out at each
+  call site is what let the combined run go unguarded the moment its second
+  phase changed
 - **Secrets live in the OS vault** — no credential is ever read from the source
   tree, and a missing one is reported, not substituted
-- **PyMeasure Manager for JV, custom QThread for SPO** — different threading models for different experiment types
+- **PyMeasure Manager for JV, custom QThread for SPO and MPP** — different threading models for different experiment types
 - **Hardware-controlled sweeps** — Keithley configured via SCPI trigger model, not software-point-by-point
 - **Level-triggered reconciliation** — the file watcher is a latency
   optimisation; the periodic sweep is what makes publishing correct, so no

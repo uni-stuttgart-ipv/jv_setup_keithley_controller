@@ -1,12 +1,15 @@
 """Each run mode must file its artifacts in its own folder.
 
-Bug history (2026-09-17): a combined JV+SPO run wrote its SPO raw CSV and SPO
+Bug history (2026-09-17): a combined run wrote its second-phase raw CSV and
 report into the **Main** folder next to the JV report. `start_combined_run`
-built both SPO paths from `file_params['directory']`, which is the file panel's
-path and therefore always the "JV" mode folder. A *standalone* SPO run was
-unaffected because `SpoProcedure` resolves the SPO folder itself — but in
-combined mode the controller passes an explicit `csv_path`, which bypasses
-that entirely.
+built both paths from `file_params['directory']`, which is the file panel's
+path and therefore always the "JV" mode folder. A *standalone* run was
+unaffected because the procedure resolves its own folder — but in combined
+mode the controller passes an explicit `csv_path`, which bypasses that
+entirely.
+
+The combined tab ran SPO when that bug was found and runs MPP now; the trap
+is the same either way, which is why these tests outlived the swap.
 """
 import logging
 import os
@@ -100,7 +103,7 @@ def _window(app, monkeypatch):
     return window
 
 
-def test_combined_run_files_jv_and_spo_in_their_own_folders(
+def test_combined_run_files_jv_and_mpp_in_their_own_folders(
     app, fresh_dirs, clean_logging, monkeypatch
 ):
     window = _window(app, monkeypatch)
@@ -114,23 +117,29 @@ def test_combined_run_files_jv_and_spo_in_their_own_folders(
             return os.path.basename(os.path.dirname(path))
 
         assert folder_of(controller.merged_file_path) == "JV"
-        assert folder_of(controller._combined_spo_csv_path) == "SPO"
-        assert folder_of(controller._combined_spo_report_path) == "SPO"
+        assert folder_of(controller._combined_mpp_csv_path) == "MPP"
+        assert folder_of(controller._combined_mpp_report_path) == "MPP"
+
+        # The journal and the report must not share a name: MppReport
+        # .finalize() opens the report with "w" and would truncate the raw
+        # data it is supposed to be derived from.
+        assert (controller._combined_mpp_csv_path
+                != controller._combined_mpp_report_path)
 
         # The singleton's mode must be put back, or every later JV run files
-        # itself under SPO.
+        # itself under MPP.
         assert window.dir_manager.mode == "JV"
     finally:
         _teardown(app, window)
 
 
-def test_combined_panel_reports_the_spo_channel_and_hold_voltage(
+def test_combined_panel_reports_the_mpp_channel_and_start_voltage(
     app, fresh_dirs, clean_logging, monkeypatch
 ):
     """In combined mode the app picks the channel, so the operator must be told.
 
-    The hold voltage is shown SIGNED: Vmpp is signed and is used directly as
-    the hold voltage, so a p-i-n cell legitimately holds negative. Displaying
+    The start voltage is shown SIGNED: Vmpp is signed and is used directly to
+    seed the tracker, so a p-i-n cell legitimately starts negative. Displaying
     a magnitude here would look like the wrong-polarity bug the metric
     contract exists to prevent.
     """
@@ -138,16 +147,16 @@ def test_combined_panel_reports_the_spo_channel_and_hold_voltage(
     try:
         controller = window.controller
 
-        controller._show_combined_spo_setpoint(3, -0.8423)
-        assert window.combined_spo_channel.text() == "Ch 3"
-        assert window.combined_spo_hold.text() == "-842.3 mV"
+        controller._show_combined_mpp_setpoint(3, -0.8423)
+        assert window.combined_mpp_channel.text() == "Ch 3"
+        assert window.combined_mpp_start.text() == "-842.3 mV"
 
-        controller._show_combined_spo_setpoint(2, 0.912)
-        assert window.combined_spo_hold.text() == "+912.0 mV"
+        controller._show_combined_mpp_setpoint(2, 0.912)
+        assert window.combined_mpp_start.text() == "+912.0 mV"
 
-        controller._show_combined_spo_setpoint()
-        assert window.combined_spo_channel.text() == "—"
-        assert window.combined_spo_hold.text() == "— mV"
+        controller._show_combined_mpp_setpoint()
+        assert window.combined_mpp_channel.text() == "—"
+        assert window.combined_mpp_start.text() == "— mV"
     finally:
         _teardown(app, window)
 

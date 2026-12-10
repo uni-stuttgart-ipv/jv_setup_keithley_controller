@@ -24,6 +24,10 @@ from pymeasure.experiment import Results
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
 from solarjv_analyzer.store.finalize import published_file
 from solarjv_analyzer.config import TIMESTAMP_FORMAT
+from solarjv_analyzer.utils.report_format import (
+    CURRENT_COLUMN, DATA_FLOAT_FORMAT, J_COLUMN, LEGACY_J_COLUMN,
+    current_column, legacy_current_scale, parse_area, valid_area,
+)
 
 # SPO is a self-contained, optional module: if the spo/ package is removed,
 # the JV application must still compile and run (SPO features simply no-op).
@@ -145,8 +149,10 @@ class AppController:
         self._combined_jv_finished = False
         self._combined_best_channel = None
         self._combined_best_vmpp = 0.0
-        self._combined_spo_params = {}
-        self._combined_spo_powers = []
+        self._combined_mpp_params = {}
+        self._combined_mpp_powers = []
+        self._combined_mpp_voltages = []
+        self._combined_mpp_times = []
 
         # Every unlock in this class hangs off a finish handler; a handler
         # that never runs cannot unlock anything. See _idle_watchdog().
@@ -160,8 +166,8 @@ class AppController:
         """Unlock the window when nothing is actually running any more.
 
         Every exit path re-enables the controls correctly — `_return_to_idle`,
-        `_on_combined_spo_finished`, `on_abort_returned`, `on_failed` and both
-        exits of `_start_spo_phase` all call `_set_combined_config_enabled(True)`,
+        `_on_combined_mpp_finished`, `on_abort_returned`, `on_failed` and both
+        exits of `_start_mpp_phase` all call `_set_combined_config_enabled(True)`,
         and a lock/unlock cycle restores the architecture toggle exactly as it
         should. The failure is that none of them RUN: pymeasure raises inside
         `Manager._finish()` *before* it emits `finished` (one empty results
@@ -183,13 +189,8 @@ class AppController:
         below is the signal to go and look.
         """
         try:
-            if (self.spo_running or self.manager.is_running()
+            if (self._second_phase_running() or self.manager.is_running()
                     or self.manager.experiments.has_next()):
-                self._stuck_ticks = 0
-                return
-
-            worker = getattr(self, "_spo_worker", None)
-            if worker is not None and worker.isRunning():
                 self._stuck_ticks = 0
                 return
 
@@ -213,6 +214,36 @@ class AppController:
             self._return_to_idle()
         except Exception as exc:                       # noqa: BLE001
             logger.debug(f"Idle watchdog skipped: {exc}")
+
+    def _second_phase_running(self) -> bool:
+        """True while SPO or MPP is measuring — standalone or inside a
+        combined run.
+
+        Every "is anything running?" guard in this class asks this one
+        question, and for a long time each of them spelled it `spo_running`.
+        That was correct only because SPO was the sole second phase: when the
+        combined run switched to MPP, each guard went blind at the same
+        moment. The idle watchdog was the dangerous one — it decided nothing
+        was running, returned the window to idle about 6 s into a tracking
+        run that can last three hours, and disabled Abort on a Keithley that
+        was still sourcing.
+
+        The worker flags are checked too: `mpp_running` is cleared at the top
+        of the finish handler, which then does the file merge and writes the
+        report, so there is a window where the flag is down and the thread is
+        not yet finished.
+        """
+        if self.spo_running or self.mpp_running:
+            return True
+        for attribute in ("_spo_worker", "_mpp_worker"):
+            worker = getattr(self, attribute, None)
+            if worker is not None:
+                try:
+                    if worker.isRunning():
+                        return True
+                except RuntimeError:
+                    pass          # the C++ thread object is already gone
+        return False
 
     # -------------------------------------------------------------------------
     # Signal Connections
@@ -242,7 +273,7 @@ class AppController:
         Clears the plots and the analysis table so the screen shows only
         this queue's channels.
         """
-        if self.is_busy:
+        if self.is_busy or self._second_phase_running():
             self._refuse_busy("a new queue")
             return
         self.is_busy = True
@@ -376,28 +407,26 @@ class AppController:
         self.view.analysis_panel.clear_all()
         self._sync_channel_indicators(ordered)
 
-        self._reset_combined_spo_view()
+        self._reset_combined_mpp_view()
 
-    def _reset_combined_spo_view(self):
-        """Blank the JV+SPO tab's SPO trace and its three readouts.
+    def _reset_combined_mpp_view(self):
+        """Blank the JV+MPP tab's MPP traces and its readouts.
 
-        Clearing the J-V half of that tab while leaving the previous run's SPO
-        curve and drift figures below it would be worse than clearing nothing:
-        the two halves would be showing different experiments.
+        Both curves go, not just the power one: a stale voltage trace under a
+        cleared power trace is worse than an empty panel.
         """
-        self._spo_times = []
-        self._spo_currents = []
-        self._spo_voltages = []
-        self._combined_spo_powers = []
+        self._combined_mpp_powers = []
+        self._combined_mpp_voltages = []
+        self._combined_mpp_times = []
         try:
-            self.view.combined_spo_curve.setData([], [])
-            self.view.combined_spo_mean.setText("— mW")
-            self.view.combined_spo_drift.setText("— %")
-            self.view.combined_spo_elapsed.setText("— s")
-        except AttributeError:
-            # The combined tab's widgets are built lazily; nothing to blank.
-            pass
-
+            self.view.combined_mpp_curve.setData([], [])
+            self.view.combined_mpp_voltage_curve.setData([], [])
+            self.view.combined_mpp_tracked.setText("— mV")
+            self.view.combined_mpp_power.setText("— mW")
+            self.view.combined_mpp_drift.setText("— %")
+            self.view.combined_mpp_elapsed.setText("— s")
+        except (AttributeError, RuntimeError):
+            pass            # the window is going away; nothing to clear
 
     def _queue_single_file_experiment(self, directory, base, ext, timestamp,
                                   channels, params, sim_mode):
@@ -618,7 +647,11 @@ class AppController:
         # should show the file. Opening from the JV+SPO tab must not throw
         # them over to Advanced.
         if getattr(self.view, "in_combined_view", lambda: False)():
-            if self.view.load_spo_report_into_combined(filename):
+            # MPP first, since that is what this tab records now — then SPO,
+            # because combined runs filed SPO reports until this release and
+            # the operator should still be able to open last month's data.
+            if (self.view.load_mpp_report_into_combined(filename)
+                    or self.view.load_spo_report_into_combined(filename)):
                 return True
             return False
 
@@ -764,6 +797,37 @@ class AppController:
                         )
                     break
 
+    @staticmethod
+    def _loaded_current(data_subset, voltages, channel, direction,
+                        parsed_analysis, run_area, both_directions,
+                        one_parameter_per_row, display_name):
+        """Current in A from one sweep's data columns, whatever the report's
+        vintage (audit D1). None if the sweep has no current column."""
+        rows = [pa for pa in parsed_analysis if pa['Channel'] == channel]
+        own = [pa for pa in rows if pa['Direction'] == direction]
+        metrics = (own or rows or [{'metrics': {}}])[0]['metrics']
+
+        if J_COLUMN in data_subset.columns:
+            area = valid_area(metrics.get('A')) or run_area
+            if area is None:
+                raise ValueError(
+                    f"Channel {channel} {direction}: current density in "
+                    f"{J_COLUMN} but no device area to convert it back")
+            return data_subset[J_COLUMN].values.astype(float) * area / 1e3
+        if CURRENT_COLUMN in data_subset.columns:
+            return data_subset[CURRENT_COLUMN].values.astype(float)
+        if LEGACY_J_COLUMN in data_subset.columns:
+            values = data_subset[LEGACY_J_COLUMN].values.astype(float)
+            scale = legacy_current_scale(
+                voltages, values, metrics.get('Isc'),
+                both_directions=both_directions,
+                calibration=one_parameter_per_row)
+            logger.info(
+                f"{display_name}: Ch {channel} {direction} is a pre-D1 report; "
+                f"its 'J' column read as {'A' if scale == 1.0 else 'mA'}")
+            return values * scale
+        return None
+
     def _parse_and_load_file(self, filename: str) -> tuple:
         """
         Parse a saved file and create experiment objects (one per direction per channel).
@@ -775,6 +839,9 @@ class AppController:
 
         blocks = content.split('[[')
         params_dict = {}
+        # Calibration reports list their parameters one per row
+        # ("Parameter,Value,Unit"); J-V reports use one wide row.
+        one_parameter_per_row = False
         analysis_data = []
         measurement_df = pd.DataFrame()
 
@@ -786,7 +853,17 @@ class AppController:
                 if lines:
                     try:
                         params_df = pd.read_csv(io.StringIO(lines))
-                        params_dict = params_df.to_dict(orient='records')[0]
+                        if list(params_df.columns[:2]) == ["Parameter", "Value"]:
+                            one_parameter_per_row = True
+                            unit = (params_df["Unit"] if "Unit" in params_df
+                                    else pd.Series([""] * len(params_df)))
+                            params_dict = {
+                                str(name): f"{value} {'' if pd.isna(u) else u}".strip()
+                                for name, value, u in zip(
+                                    params_df["Parameter"], params_df["Value"], unit)
+                            }
+                        else:
+                            params_dict = params_df.to_dict(orient='records')[0]
                     except Exception:
                         pass
             elif "ANALYSIS SUMMARY" in block:
@@ -799,12 +876,21 @@ class AppController:
                         "Jsc (mA/cm2)": "Jsc",
                         "Vmax (mV)": "Vmpp", "Vmpp (mV)": "Vmpp",
                         "Jmax (mA/cm2)": "Jmpp", "Jmpp (mA/cm2)": "Jmpp",
-                        "Isc (A)": "Isc",
+                        "Isc (A)": "Isc", "Isc (mA)": "Isc",
                         "Rsh (Ohm)": "Rsh", "Rs (Ohm)": "Rs",
                         "Area (cm2)": "A", "Incd. Pwr (mW/cm2)": "Incd. Pwr",
                         "Pmpp (mW)": "Pmpp",
                     }
+                    # Reports written before Isc moved to mA carry amperes
+                    # under "Isc (A)". Renaming alone would hand the table a
+                    # number a thousand times too small and label it mA, so
+                    # the old header is CONVERTED, not just accepted. Detect
+                    # it before the rename, while the unit is still visible.
+                    isc_in_amperes = "Isc (A)" in analysis_df.columns
                     analysis_df.rename(columns=metric_units_map, inplace=True)
+                    if isc_in_amperes and "Isc" in analysis_df.columns:
+                        analysis_df["Isc"] = pd.to_numeric(
+                            analysis_df["Isc"], errors="coerce") * 1e3
                     analysis_data = analysis_df.to_dict(orient='records')
             elif "MEASUREMENT DATA" in block:
                 lines = block.split(']]')[1].strip()
@@ -819,12 +905,10 @@ class AppController:
         channels = []
         display_name = os.path.basename(filename)
 
-        # Extract device area
-        area_str = params_dict.get("Device Area (cm^2)", "0.089")
-        if isinstance(area_str, str):
-            area = float(area_str.split()[0]) if area_str else 0.089
-        else:
-            area = float(area_str)
+        # The run's device area, for converting J back to current.
+        # "Device Area (cm^2)" is the parameter's name in early versions.
+        run_area = (parse_area(params_dict.get("Device Area"))
+                    or parse_area(params_dict.get("Device Area (cm^2)")))
 
         # Pre-process analysis: parse "Channel" -> (channel_int, direction, metrics)
         parsed_analysis = []
@@ -860,17 +944,21 @@ class AppController:
 
             channel_df = measurement_df[ch_str]
             directions = channel_df.columns.get_level_values(0).unique()
+            both_directions = {'Forward', 'Reverse'} <= set(directions)
 
             for direction in directions:
                 if direction not in ('Forward', 'Reverse'):
                     continue
                 data_subset = channel_df[direction]
-                if 'V' not in data_subset.columns or 'J' not in data_subset.columns:
+                if 'V' not in data_subset.columns:
                     continue
-
-                # Extract voltage and current (already in Amperes)
                 v_raw = data_subset['V'].values
-                i_raw = data_subset['J'].values
+                i_raw = self._loaded_current(
+                    data_subset, v_raw, channel_num, direction,
+                    parsed_analysis, run_area, both_directions,
+                    one_parameter_per_row, display_name)
+                if i_raw is None:
+                    continue
 
                 # Sort by voltage to guarantee monotonic line
                 sort_idx = np.argsort(v_raw)
@@ -1011,9 +1099,9 @@ class AppController:
             if self._combined_mode and not self._combined_jv_finished:
                 # Combined mode: transition from JV phase to SPO phase.
                 # Skip file merge and disconnect — SPO needs instruments.
-                # _start_spo_phase() handles channel selection + SPO start.
+                # _start_mpp_phase() handles channel selection + MPP start.
                 self.view.combined_abort_button.setEnabled(True)
-                self._start_spo_phase()
+                self._start_mpp_phase()
             else:
                 self._finalize_run()
                 self._return_to_idle()
@@ -1096,6 +1184,9 @@ class AppController:
         (that is written only on completion), so leaving it in
         `experiment_files` merged a half-measured curve into the report as if
         it were a real measurement, silently and without metrics.
+
+        Returns True when the sweep turned out complete and was kept, so a
+        caller's own log line does not claim it was discarded.
         """
         data_file = None
         for attr in ("data_filename", "data_path", "filename"):
@@ -1104,10 +1195,22 @@ class AppController:
                 data_file = os.path.normcase(os.path.abspath(value))
                 break
         if data_file is None:
-            return
+            return False
         for key, path in list(self.experiment_files.items()):
             if os.path.normcase(os.path.abspath(path)) != data_file:
                 continue
+            # The sweep is one blocking :READ? (audit C3), so an abort is
+            # only noticed once the instrument has returned every point: the
+            # sweep is ABORTED but complete. Deleting it threw away finished
+            # measurements (rig, 2026-12-07: 141/141 points, then
+            # "Discarded"). Keep it in the run; only a sweep the procedure
+            # itself reports incomplete is partial. Unknown -> discard, as
+            # before.
+            procedure = getattr(experiment, "procedure", None)
+            if getattr(procedure, "sweep_complete", False) is True:
+                logger.info(f"Abort arrived after the sweep had finished - "
+                            f"keeping the complete measurement ({key})")
+                return True
             self.experiment_files.pop(key, None)
             try:
                 os.remove(path)
@@ -1115,7 +1218,8 @@ class AppController:
                 logger.warning(f"Could not remove the aborted sweep's "
                                f"partial file {os.path.basename(path)}: {exc}")
             logger.info(f"Discarded the aborted sweep's partial data ({key})")
-            return
+            return False
+        return False
 
     def _finalize_run(self):
         """Merge, publish and release the hardware at the end of a run.
@@ -1149,12 +1253,17 @@ class AppController:
                 # Returning to idle without clearing them left the window
                 # looking idle while the manager still held pending work.
                 logger.warning(
-                    "Abort with no sweep running — discarding the queued "
+                    "Abort with no sweep running - discarding the queued "
                     "sweeps that were still pending.")
                 self.clear_experiments()
                 return
             logger.warning("Abort ignored: no experiment is running")
-            self._return_to_idle()
+            # ...but not while SPO or MPP is measuring. The Advanced Abort
+            # button is painted from the controller's run-control mode, so it
+            # is live during a combined run's second phase; a click here used
+            # to unlock the window mid-track.
+            if not self._second_phase_running():
+                self._return_to_idle()
             return
 
         logger.info("Abort requested")
@@ -1232,12 +1341,18 @@ class AppController:
         if self.spo_running:
             detail = "An SPO measurement is still running."
             remedy = "Abort it first."
+        elif self.mpp_running:
+            # Never the Resume/Clear advice below: Clear is what the operator
+            # would press, and it is the one button that used to return the
+            # window to idle while the tracker was still running.
+            detail = "An MPP measurement is still running."
+            remedy = "Abort it first."
         else:
             detail = ("A J-V queue is paused: sweeps from the last run are "
                       "still waiting.")
             remedy = ("Press Resume to finish them, or Clear to discard "
                       "them, and then try again.")
-        logger.warning(f"{action} refused — {detail}")
+        logger.warning(f"{action} refused - {detail}")
         from PyQt5 import QtWidgets
         QtWidgets.QMessageBox.information(
             self.view, f"Cannot start {action}", f"{detail}\n\n{remedy}")
@@ -1257,7 +1372,7 @@ class AppController:
         self._rearm_manager()      # clearing after an abort must not stay dead
         self.finished_experiment_count = 0
         self._sync_channel_indicators([])
-        if not self.spo_running:
+        if not self._second_phase_running():
             self._return_to_idle()
 
     def _sync_channel_indicators(self, channels):
@@ -1293,7 +1408,7 @@ class AppController:
         if self.view.instrument_manager.is_keithley_alive():
             return True
         logger.error(
-            f"{context}: Keithley VISA session is closed — cannot start."
+            f"{context}: Keithley VISA session is closed - cannot start."
         )
         self.view.update_instrument_lights()
         QtWidgets.QMessageBox.critical(
@@ -1319,15 +1434,23 @@ class AppController:
     # -------------------------------------------------------------------------
 
     def start_combined_run(self):
-        """Run JV sweeps on selected channels, then auto-transition to SPO.
+        """Run JV sweeps on selected channels, then auto-transition to MPP.
 
-        1. Collects JV + SPO params from the CombinedTab.
+        1. Collects JV + MPP params from the CombinedTab.
         2. Queues JV sweeps normally (reusing existing queue_experiment logic).
-        3. When JV finishes (on_finished), _start_spo_phase() runs SPO on the
-           best channel using its Vmpp as the hold voltage.
+        3. When JV finishes (on_finished), _start_mpp_phase() tracks on the
+           best channel, seeded with its signed Vmpp.
         """
-        if self.is_busy or self.spo_running:
-            self._refuse_busy("Run JV + SPO")
+        if not MPP_AVAILABLE:
+            logger.warning("Cannot start a combined run: MPP is unavailable.")
+            QtWidgets.QMessageBox.warning(
+                self.view, "JV + MPP",
+                "The MPP module is not installed, so the combined run has no "
+                "second phase.\n\nRun a J-V sweep from Advanced instead.")
+            return
+
+        if self.is_busy or self.spo_running or self.mpp_running:
+            self._refuse_busy("Run JV + MPP")
             return
 
         combined_tab = self.view.combined_tab
@@ -1336,7 +1459,7 @@ class AppController:
         params_dict = combined_tab.get_jv_parameters()
         analysis_dict = self.view.active_analysis_tab.get_parameters()
         instr_dict = self.view.active_instr_tab.get_parameters()
-        spo_params = combined_tab.get_spo_parameters()
+        mpp_params = combined_tab.get_mpp_parameters()
 
         selected_channels = combined_tab.get_selected_channels()
         if not selected_channels:
@@ -1347,14 +1470,27 @@ class AppController:
         self._combined_jv_finished = False
         self._combined_best_channel = None
         self._combined_best_vmpp = 0.0
-        self._show_combined_spo_setpoint()      # blank until the JV phase picks
-        self._combined_spo_params = spo_params
-        # Snapshot shared measurement settings NOW: the SPO phase must run
+        self._show_combined_mpp_setpoint()      # blank until the JV phase picks
+        self._combined_mpp_params = mpp_params
+        # Snapshot shared measurement settings NOW: the MPP phase must run
         # with the parameters that were active when the user started the run,
         # not whatever the (still editable) widgets contain later.
-        self._combined_spo_params['device_area'] = params_dict.get('device_area', 0.089)
-        self._combined_spo_params['compliance_current'] = params_dict.get('compliance_current', 0.18)
-        self._combined_spo_params['incident_power'] = analysis_dict.get('incident_power', 100.0)
+        #
+        # They come from the J-V half of this very tab, which is the point of
+        # a combined run: one cell, described once. Architecture is in the
+        # list because MppProcedure takes it — the standalone tab gets it from
+        # the Hold Voltage card, which this tab deliberately does not have.
+        self._combined_mpp_params['device_area'] = params_dict.get('device_area', 0.089)
+        self._combined_mpp_params['compliance_current'] = params_dict.get('compliance_current', 0.18)
+        self._combined_mpp_params['incident_power'] = analysis_dict.get('incident_power', 100.0)
+        self._combined_mpp_params['architecture'] = params_dict.get('architecture', 'n-i-p')
+        # Sense mode matters more here than anywhere else. `*RST` leaves the
+        # Keithley 2-wire, and MppProcedure's own startup says it re-applies
+        # this so the tracker begins from a voltage that was determined with
+        # the leads compensated and applies it the same way — but nothing was
+        # passing it, so a 4-wire sweep seeded a 2-wire track. The offset is
+        # I x lead resistance, against a 10 mV probe step.
+        self._combined_mpp_params['sense_mode'] = instr_dict.get('sense_mode', '2-wire')
 
         # Build procedure params (same as queue_experiment)
         procedure_params = {
@@ -1383,7 +1519,7 @@ class AppController:
             return
         self.view.update_instrument_lights()
 
-        if not self._keithley_usable("Combined JV+SPO run"):
+        if not self._keithley_usable("Combined JV+MPP run"):
             self._combined_mode = False
             return
 
@@ -1426,41 +1562,41 @@ class AppController:
         )
         self.merged_data_written = False
 
-        # SPO file paths (SPO_ prefix, shared timestamp).
-        # Raw CSV and formatted report MUST use different filenames —
-        # SpoReport.finalize() opens with "w" and would overwrite the raw data.
+        # MPP file paths (MPP_ prefix, shared timestamp).
+        # Journal and formatted report MUST use different filenames —
+        # MppReport.finalize() opens with "w" and would overwrite the raw data.
         #
-        # They go in the SPO folder, NOT alongside the JV report: `directory`
+        # They go in the MPP folder, NOT alongside the JV report: `directory`
         # is the file panel's path, which is always the "JV" mode folder, so
-        # a combined run used to file its SPO data under Main. A standalone SPO
-        # run resolves the SPO folder itself (see SpoProcedure), but in
-        # combined mode the controller passes an explicit csv_path, which
-        # bypasses that — hence resolving it here.
+        # a combined run would otherwise file its MPP data under JV. A
+        # standalone MPP run resolves the MPP folder itself (see
+        # MppProcedure), but in combined mode the controller passes an
+        # explicit csv_path, which bypasses that — hence resolving it here.
         #
         # DirectoryManager is a process-wide singleton: switch its mode, read
         # the path, and ALWAYS restore it. An exception here (permissions, a
-        # missing network drive) must not strand the singleton in "SPO" mode
+        # missing network drive) must not strand the singleton in "MPP" mode
         # for every subsequent JV run.
-        spo_directory = directory
+        mpp_directory = directory
         dir_manager = getattr(self.view, 'dir_manager', None)
         if dir_manager is not None:
             previous_mode = dir_manager.mode
             try:
-                dir_manager.set_mode("SPO")
-                spo_directory = dir_manager.get_current_directory(create=True)
+                dir_manager.set_mode("MPP")
+                mpp_directory = dir_manager.get_current_directory(create=True)
             except Exception as e:
                 logger.error(
-                    f"[Combined] Could not resolve the SPO output folder "
+                    f"[Combined] Could not resolve the MPP output folder "
                     f"({e}); falling back to {directory}"
                 )
-                spo_directory = directory
+                mpp_directory = directory
             finally:
                 dir_manager.set_mode(previous_mode)
 
-        spo_filename = f"SPO_{base}_{filename_timestamp}.csv"
-        self._combined_spo_csv_path = os.path.join(spo_directory, spo_filename)
-        self._combined_spo_report_path = os.path.join(
-            spo_directory, f"SPO_report_{base}_{filename_timestamp}.csv"
+        mpp_filename = f"MPP_{base}_{filename_timestamp}.csv"
+        self._combined_mpp_csv_path = os.path.join(mpp_directory, mpp_filename)
+        self._combined_mpp_report_path = os.path.join(
+            mpp_directory, f"MPP_report_{base}_{filename_timestamp}.csv"
         )
 
         # ---- Queue JV sweeps (reuse existing per-channel logic) ----------
@@ -1555,11 +1691,15 @@ class AppController:
         except Exception as e:
             logger.debug(f"set_config_enabled({enabled}) unavailable: {e}")
 
-    def _start_spo_phase(self):
-        """Transition from JV phase to SPO phase within a combined run.
+    def _start_mpp_phase(self):
+        """Transition from JV phase to MPP phase within a combined run.
 
-        Selects the best channel from JV results, then starts SPO on that
-        channel using the auto-determined Vmpp as the hold voltage.
+        Selects the best channel from the JV results, then starts the tracker
+        on that channel seeded with the channel's signed Vmpp. Seeding is the
+        whole reason this workflow exists: one probe step is 10 mV and a cycle
+        takes about 90 s at the default settings, so a tracker started 100 mV
+        from the maximum never reaches it inside a short run — and still
+        produces a report that looks plausible.
         """
         if not self._combined_mode:
             return
@@ -1576,14 +1716,25 @@ class AppController:
         try:
             best_ch, best_vmpp = self._select_best_channel(experiments)
         except ValueError:
-            logger.error("[Combined] No valid JV data — SPO aborted.")
+            logger.error("[Combined] No valid JV data - MPP aborted.")
+            # The J-V sweeps still ran, and their data is still worth having:
+            # a cell that failed the contact gate is exactly the one whose
+            # curve you need, to tell a shunt from an open contact. Merging
+            # happens BEFORE the dialog, so an operator who leaves the modal
+            # sitting on screen cannot have the files written late (or not at
+            # all, if the window is closed from under it).
+            #
+            # `_finalize_run()` handles both file modes and disconnects the
+            # instruments; its own docstring describes this same mistake on
+            # the abort path, which was fixed while this path was missed.
+            self._finalize_run()
             QtWidgets.QMessageBox.warning(
-                self.view, "JV + SPO",
-                "No valid J‑V data — SPO aborted.\n\n"
-                "All channels failed to produce analysable results."
+                self.view, "JV + MPP",
+                "No valid J‑V data — MPP aborted.\n\n"
+                "All channels failed to produce analysable results.\n\n"
+                "The J‑V sweeps were saved; only the MPP phase was skipped."
             )
             self._reset_combined_state()
-            self._disconnect_instruments()
             self.view.combined_run_button.setEnabled(True)
             self.view.combined_abort_button.setEnabled(False)
             self._set_combined_config_enabled(True)
@@ -1594,69 +1745,57 @@ class AppController:
         self._combined_best_vmpp = best_vmpp
         self._combined_jv_finished = True
 
-        # Tell the operator what the SPO phase decided. Vmpp is SIGNED and is
-        # used directly as the hold voltage, so show the signed value — a
-        # p-i-n cell legitimately holds at a negative voltage and an
+        # Tell the operator what the MPP phase decided. Vmpp is SIGNED and is
+        # used directly as the start voltage, so show the signed value — a
+        # p-i-n cell legitimately tracks around a negative voltage and an
         # unsigned display here would look like a bug.
-        self._show_combined_spo_setpoint(best_ch, best_vmpp)
+        self._show_combined_mpp_setpoint(best_ch, best_vmpp)
 
         logger.info(
             f"[Combined] JV sweeps complete. Best channel: Ch {best_ch} "
             f"(Vmpp = {best_vmpp * 1000:.1f} mV)"
         )
 
-        # ---- Configure SPO parameters -------------------------------------
+        # ---- Configure MPP parameters -------------------------------------
         # Use the snapshot taken at run start — never re-read live widgets
         # mid-run (the user could have edited them during the JV phase).
-        spo_params = self._combined_spo_params
-        device_area = spo_params.get('device_area', 0.089)
-        compliance_current = spo_params.get('compliance_current', 0.18)
-        incident_power = spo_params.get('incident_power', 100.0)
+        # It holds MppSettingsGroup.get_parameters() plus the J-V tab's
+        # device_area, compliance_current, incident_power, architecture and
+        # sense_mode, all named as MppProcedure declares them.
+        snapshot = dict(self._combined_mpp_params)
 
-        # ---- Build SpoProcedure with custom output paths ------------------
-        self._spo_times = []
-        self._spo_currents = []
-        self._spo_voltages = []
-        self._combined_spo_powers = []
+        self._reset_combined_mpp_view()
 
-        # Clear the combined SPO plot for the new run
-        self.view.combined_spo_curve.setData([], [])
-        self.view.combined_spo_mean.setText("— mW")
-        self.view.combined_spo_drift.setText("— %")
-        self.view.combined_spo_elapsed.setText("— s")
-
-        self._spo_procedure = SpoProcedure(
+        self._mpp_procedure = MppProcedure(
             instrument=self.view.instrument_manager.keithley,
             mux=self.view.instrument_manager.mux,
             manager=self.view.instrument_manager,
             simulation=False,
             active_channel=best_ch,
-            hold_voltage=best_vmpp,
-            hold_duration=spo_params['hold_duration'],
-            sampling_interval=spo_params['sampling_interval'],
-            preconditioning_time=spo_params['preconditioning_time'],
-            device_area=device_area,
-            incident_power=incident_power,
-            compliance_current=compliance_current,
+            start_voltage=best_vmpp,
+            # A stable DC reading, as SPO uses: the tracker sits at a voltage
+            # rather than sweeping, so there is no sweep rate to derive from.
             nplc=1.0,
             user_name=self.view.username,
             username=self.view.username,
             check_errors_between_points=False,
-            csv_path=self._combined_spo_csv_path,
-            report_path=self._combined_spo_report_path,
+            csv_path=self._combined_mpp_csv_path,
+            report_path=self._combined_mpp_report_path,
+            **snapshot,
         )
 
-        self._spo_worker = SpoWorker(self._spo_procedure)
-        self._spo_worker.results_ready.connect(self._on_spo_results)
-        self._spo_worker.status_changed.connect(self._on_combined_spo_status)
-        self._spo_worker.run_finished.connect(self._on_combined_spo_finished)
-        self._spo_worker.run_failed.connect(self._on_combined_spo_failed)
+        self._mpp_worker = MppWorker(self._mpp_procedure)
+        self._mpp_worker.results_ready.connect(self._on_combined_mpp_results)
+        self._mpp_worker.status_changed.connect(self._on_combined_mpp_status)
+        self._mpp_worker.run_finished.connect(self._on_combined_mpp_finished)
+        self._mpp_worker.run_failed.connect(self._on_combined_mpp_failed)
 
-        self.spo_running = True
-        self._spo_worker.start()
+        self.mpp_running = True
+        self._mpp_worker.start()
         logger.info(
-            f"[Combined] SPO started on Ch {best_ch} "
-            f"(hold = {best_vmpp:.4f} V, duration = {spo_params['hold_duration']} s)"
+            f"[Combined] MPP started on Ch {best_ch} "
+            f"(start = {best_vmpp:+.4f} V, "
+            f"run time = {snapshot.get('run_time', 0):.0f} min)"
         )
 
     def abort_combined(self):
@@ -1664,14 +1803,14 @@ class AppController:
         is active, and returns the system to idle."""
         logger.info("[Combined] Abort requested by user.")
 
-        if self.spo_running and self._spo_worker is not None:
-            # Abort the SPO phase. Do NOT reset combined state here — the
-            # worker's run_finished signal drives _on_combined_spo_finished,
+        if self.mpp_running and self._mpp_worker is not None:
+            # Abort the MPP phase. Do NOT reset combined state here — the
+            # worker's run_finished signal drives _on_combined_mpp_finished,
             # which saves the collected data and performs the cleanup. The
-            # bounded wait is safe: the hold loop checks the stop flag every
-            # 0.1 s (abort-aware sleep).
-            self._spo_worker.abort()
-            self._spo_worker.wait(15000)
+            # bounded wait is safe: the tracker checks the stop flag between
+            # samples (abort-aware sleep).
+            self._mpp_worker.abort()
+            self._mpp_worker.wait(15000)
         elif self.is_busy:
             # Abort the JV phase. Cleanup happens in on_abort_returned's
             # combined branch, which needs _combined_mode still True —
@@ -1771,7 +1910,7 @@ class AppController:
 
         if rejected:
             logger.warning(
-                "Channels excluded from SPO selection — %s", "; ".join(rejected))
+                "Channels excluded from MPP selection - %s", "; ".join(rejected))
 
         if not candidates:
             raise ValueError("No valid JV analysis results found")
@@ -1781,17 +1920,84 @@ class AppController:
         candidates.sort(key=lambda c: (c[0], c[1], c[2]), reverse=True)
         eff, _abs_vmpp, jsc, best_ch, vmpp_mv, direction = candidates[0]
         logger.info(
-            "SPO channel selected: Ch%d (%s) — EFF %.2f%%, Vmpp %.1f mV, "
+            "MPP channel selected: Ch%d (%s) - EFF %.2f%%, Vmpp %.1f mV, "
             "Jsc %.3f mA/cm2, from %d usable candidate(s)",
             best_ch, direction, eff, vmpp_mv, jsc, len(candidates))
         return best_ch, vmpp_mv / 1000.0      # signed mV -> signed V
 
-    def _on_combined_spo_status(self, status: str):
-        logger.info(f"[Combined] SPO status: {status}")
+    def _on_combined_mpp_status(self, status: str):
+        logger.info(f"[Combined] MPP status: {status}")
 
-    def _on_combined_spo_finished(self, proc):
-        """Handle SPO completion within a combined run."""
-        self.spo_running = False
+    def _on_combined_mpp_results(self, record: dict):
+        """One live sample: draw power and the tracked voltage.
+
+        Separate from `_on_mpp_results` (the standalone view) rather than
+        branching inside it: the two feed different widgets, and a shared
+        handler that asks "which tab am I on?" is how a sample ends up drawn
+        on a panel nobody is looking at.
+        """
+        time_s = record["Time (s)"]
+        voltage_v = record["Voltage (V)"]
+        # GENERATED power (-V*I, positive while generating), matching the
+        # sign convention of the report metrics and the standalone view.
+        power_mw = -record["Power (W)"] * 1000.0
+
+        self._combined_mpp_times.append(time_s)
+        self._combined_mpp_powers.append(power_mw)
+        self._combined_mpp_voltages.append(voltage_v)
+
+        self.view.combined_mpp_curve.setData(
+            self._combined_mpp_times, self._combined_mpp_powers)
+        self.view.combined_mpp_voltage_curve.setData(
+            self._combined_mpp_times, self._combined_mpp_voltages)
+        self.view.combined_mpp_voltage_axis.sync()
+
+        self.view.combined_mpp_tracked.setText(f"{voltage_v * 1000.0:+.0f} mV")
+        self.view.combined_mpp_power.setText(f"{power_mw:.2f} mW")
+        self.view.combined_mpp_elapsed.setText(f"{time_s:.1f} s")
+
+        # Drift needs the whole series, so it is recomputed periodically
+        # rather than per sample — as the SPO panel did, for the same reason.
+        if len(self._combined_mpp_times) % 5 == 0:
+            drift = self._live_drift_percent(self._combined_mpp_powers)
+            if drift is not None:
+                self.view.combined_mpp_drift.setText(f"{drift:+.2f} %")
+
+    @staticmethod
+    def _live_drift_percent(powers_mw: list):
+        """Percent change from the first power to the latest.
+
+        The report's `drift_percent` compares a stabilised tail against the
+        start, which needs a finished run. This is the live approximation of
+        the same quantity and is labelled the same way on purpose: during a
+        run the operator wants the direction and rough size, not a number
+        that only appears at the end.
+        """
+        if len(powers_mw) < 2:
+            return None
+        first = powers_mw[0]
+        if not first:
+            return None
+        return (powers_mw[-1] - first) / abs(first) * 100.0
+
+    @staticmethod
+    def _mpp_metrics(proc, samples):
+        """Metrics of a finished MPP run. One call for the standalone tab and
+        the combined run, so their reports for one cell cannot disagree."""
+        times, voltages, currents = zip(*((s[0], s[1], s[2]) for s in samples))
+        return compute_mpp_metrics(
+            list(times), list(voltages), list(currents),
+            area_cm2=float(proc.device_area),
+            incident_power_mw_cm2=float(getattr(proc, "incident_power", 100.0)),
+            probe_count=proc.probe_count,
+            direction_flips=proc.direction_flips,
+            clamp_hits=proc.clamp_hits,
+            start_voltage_v=float(proc.start_voltage),
+        )
+
+    def _on_combined_mpp_finished(self, proc):
+        """Handle MPP completion within a combined run."""
+        self.mpp_running = False
         self.is_busy = False
 
         # Merge JV files (normal path)
@@ -1803,32 +2009,49 @@ class AppController:
         except Exception as e:
             logger.error(f"[Combined] JV file merge failed: {e}")
 
-        # Finalise SPO report with custom path
+        # Finalise the MPP report with the custom path
         report_path = None
         metrics = {}
         try:
-            if self._spo_times:
-                metrics = compute_spo_metrics(
-                    self._spo_times, self._spo_currents, self._spo_voltages
-                )
-                report = proc.report if proc is not None else None
+            samples = getattr(proc, "samples", [])
+            if samples:
+                metrics = self._mpp_metrics(proc, samples)
+                report = proc.report
                 if report is not None:
-                    metrics_units = dict(SPO_METRICS_UNITS)
                     # The same notes the J-V half of this run recorded, in
                     # the same section of the file. A combined run is one
                     # experiment to the operator, so both reports carry it.
                     report_path = report.finalize(
-                        metrics, metrics_units,
-                        output_path=self._combined_spo_report_path,
+                        metrics, dict(MPP_METRICS_UNITS),
+                        output_path=self._combined_mpp_report_path,
                         notes_text=getattr(self, 'current_notes_text', ''),
                         save_notes=getattr(self, 'current_save_notes', False),
                     )
                     # The raw journal is discarded by finalize() once the
                     # report is verified, so it is not listed here — logging a
                     # path that no longer exists sends people looking for it.
-                    logger.info(f"[Combined] SPO report saved: {report_path}")
+                    logger.info(f"[Combined] MPP report saved: {report_path}")
+                if metrics.get("clamp_hits"):
+                    # Not a modal: the run is still usable and the operator is
+                    # told in the report. But it must not pass unremarked.
+                    logger.warning(
+                        f"[Combined] MPP hit its excursion clamp "
+                        f"{metrics['clamp_hits']} time(s); the tracked voltage "
+                        "wanted to leave its window, so the reported power is "
+                        "not necessarily a maximum.")
         except Exception as e:
-            logger.error(f"[Combined] SPO report finalization failed: {e}")
+            logger.error(f"[Combined] MPP report finalization failed: {e}")
+
+        # Leave the panel showing what the finished run actually measured,
+        # using the report's own numbers rather than the live approximations.
+        if metrics:
+            try:
+                self.view.combined_mpp_power.setText(
+                    f"{metrics.get('mean_power_mw', 0.0):.2f} mW")
+                self.view.combined_mpp_drift.setText(
+                    f"{metrics.get('drift_percent', 0.0):+.2f} %")
+            except (AttributeError, RuntimeError):
+                pass
 
         # Capture BEFORE resetting state — _reset_combined_state() nulls it.
         best_channel = self._combined_best_channel
@@ -1838,50 +2061,52 @@ class AppController:
         self.view.combined_run_button.setEnabled(True)
         self.view.combined_abort_button.setEnabled(False)
         self._set_combined_config_enabled(True)
-        self._spo_worker = None
-        self._spo_procedure = None
+        self._mpp_worker = None
+        self._mpp_procedure = None
 
         QtWidgets.QMessageBox.information(
-            self.view, "JV + SPO Complete",
+            self.view, "JV + MPP Complete",
             f"Combined run finished.\n\n"
             f"Best channel: Ch {best_channel}\n"
             f"JV file: {os.path.basename(getattr(self, 'merged_file_path', ''))}\n"
-            f"SPO file: {os.path.basename(report_path) if report_path else 'N/A'}"
+            f"MPP file: {os.path.basename(report_path) if report_path else 'N/A'}"
         )
 
-    def _on_combined_spo_failed(self, message: str):
-        logger.error(f"[Combined] SPO run failed: {message}")
-        # SPO failure still saves JV data — fall through to finished handler
-        # which is always emitted after failed.
+    def _on_combined_mpp_failed(self, message: str):
+        logger.error(f"[Combined] MPP run failed: {message}")
+        # An MPP failure still saves the JV data — fall through to the
+        # finished handler, which is always emitted after failed.
 
-    def _show_combined_spo_setpoint(self, channel=None, hold_voltage=None):
-        """Display the SPO channel and hold voltage on the combined SPO panel.
+    def _show_combined_mpp_setpoint(self, channel=None, start_voltage=None):
+        """Display the MPP channel and seeded start voltage on the panel.
 
         Called with no arguments to blank the chips at the start of a run and
         when combined state is reset.
         """
-        channel_label = getattr(self.view, 'combined_spo_channel', None)
-        hold_label = getattr(self.view, 'combined_spo_hold', None)
-        if channel_label is None or hold_label is None:
+        channel_label = getattr(self.view, 'combined_mpp_channel', None)
+        start_label = getattr(self.view, 'combined_mpp_start', None)
+        if channel_label is None or start_label is None:
             return          # older layout without the chips — nothing to do
         if channel is None:
             channel_label.setText("—")
-            hold_label.setText("— mV")
+            start_label.setText("— mV")
             return
         channel_label.setText(f"Ch {int(channel)}")
-        hold_label.setText(f"{float(hold_voltage) * 1000.0:+.1f} mV")
+        start_label.setText(f"{float(start_voltage) * 1000.0:+.1f} mV")
 
     def _reset_combined_state(self):
         """Clear all combined-mode state flags."""
-        self._show_combined_spo_setpoint()
+        self._show_combined_mpp_setpoint()
         self._combined_mode = False
         self._combined_jv_finished = False
         self._combined_best_channel = None
         self._combined_best_vmpp = 0.0
-        self._combined_spo_params = {}
-        self._combined_spo_csv_path = None
-        self._combined_spo_report_path = None
-        self._combined_spo_powers = []
+        self._combined_mpp_params = {}
+        self._combined_mpp_csv_path = None
+        self._combined_mpp_report_path = None
+        self._combined_mpp_powers = []
+        self._combined_mpp_voltages = []
+        self._combined_mpp_times = []
 
     # -------------------------------------------------------------------------
     # SPO (Set-Point Operation) Lifecycle
@@ -1893,7 +2118,7 @@ class AppController:
             logger.warning("Cannot start SPO: SPO module is not available.")
             return
 
-        if self.is_busy or self.spo_running:
+        if self.is_busy or self._second_phase_running():
             self._refuse_busy("an SPO run")
             return
 
@@ -1914,6 +2139,11 @@ class AppController:
         device_area = card_settings['device_area']
         compliance_current = card_settings['compliance_current']
         incident_power = card_settings['incident_power']
+        # `*RST` in SpoProcedure.startup() leaves the Keithley 2-wire, so the
+        # Instrument tab's choice has to be passed in — as start_mpp does —
+        # or a cell wired with Kelvin leads is held without them.
+        sense_mode = self.view.active_instr_tab.get_parameters().get(
+            'sense_mode', '2-wire')
 
         sim_mode = False
         try:
@@ -1945,6 +2175,7 @@ class AppController:
             device_area=device_area,
             incident_power=incident_power,
             compliance_current=compliance_current,
+            sense_mode=sense_mode,
             nplc=1.0,  # stable DC reading; SPO does not use sweep-rate-derived NPLC
             user_name=self.view.username,
             username=self.view.username,
@@ -1997,6 +2228,11 @@ class AppController:
         compliance_current = card_settings['compliance_current']
         incident_power = card_settings['incident_power']
         architecture = card_settings['architecture']
+        # See the combined run: `*RST` leaves the instrument 2-wire, so the
+        # tracker has to be told, or a cell measured with Kelvin leads is
+        # tracked without them.
+        sense_mode = self.view.active_instr_tab.get_parameters().get(
+            'sense_mode', '2-wire')
 
         sim_mode = False
         try:
@@ -2020,6 +2256,7 @@ class AppController:
             incident_power=incident_power,
             compliance_current=compliance_current,
             architecture=architecture,
+            sense_mode=sense_mode,
             # A stable DC reading, as SPO uses: the tracker sits at a voltage
             # rather than sweeping, so there is no sweep rate to derive from.
             nplc=1.0,
@@ -2076,20 +2313,9 @@ class AppController:
 
         metrics, report_path = {}, None
         try:
-            samples = getattr(proc, "samples", []) if proc is not None else []
+            samples = getattr(proc, "samples", [])
             if samples:
-                metrics = compute_mpp_metrics(
-                    [s[0] for s in samples],
-                    [s[1] for s in samples],
-                    [s[2] for s in samples],
-                    area_cm2=float(proc.device_area),
-                    incident_power_mw_cm2=float(
-                        getattr(proc, "incident_power", 100.0)),
-                    probe_count=proc.probe_count,
-                    direction_flips=proc.direction_flips,
-                    clamp_hits=proc.clamp_hits,
-                    start_voltage_v=float(proc.start_voltage),
-                )
+                metrics = self._mpp_metrics(proc, samples)
                 report = proc.report
                 if report is not None:
                     report_path = report.finalize(
@@ -2138,36 +2364,16 @@ class AppController:
         self._spo_currents.append(record["Current (A)"])
         self._spo_voltages.append(record["Voltage (V)"])
 
-        if self._combined_mode:
-            # Combined mode: feed data to the side-by-side SPO plot.
-            # Display GENERATED power (-V*I, positive while generating) to
-            # match the sign convention of the report metrics.
-            power_mw = -record["Power (W)"] * 1000.0
-            self._combined_spo_powers.append(power_mw)
-            self.view.combined_spo_curve.setData(
-                self._spo_times, self._combined_spo_powers
+        # SPO is standalone-only now: the combined tab runs MPP, which has
+        # its own handler. No mode branch to get wrong.
+        #
+        # Plot generated power (-V*I): positive while the cell delivers.
+        self.spo_widget.update_plot(record["Time (s)"], -record["Power (W)"])
+        if len(self._spo_times) % 5 == 0:
+            metrics = compute_spo_metrics(
+                self._spo_times, self._spo_currents, self._spo_voltages
             )
-            self.view.combined_spo_elapsed.setText(
-                f"{record['Time (s)']:.1f} s"
-            )
-            if len(self._spo_times) % 5 == 0:
-                metrics = compute_spo_metrics(
-                    self._spo_times, self._spo_currents, self._spo_voltages
-                )
-                self.view.combined_spo_mean.setText(
-                    f"{metrics.get('mean_power_mw', 0):.2f} mW"
-                )
-                self.view.combined_spo_drift.setText(
-                    f"{metrics.get('drift_percent', 0):.2f} %"
-                )
-        else:
-            # Plot generated power (-V*I): positive while the cell delivers.
-            self.spo_widget.update_plot(record["Time (s)"], -record["Power (W)"])
-            if len(self._spo_times) % 5 == 0:
-                metrics = compute_spo_metrics(
-                    self._spo_times, self._spo_currents, self._spo_voltages
-                )
-                self.spo_widget.update_metrics(metrics)
+            self.spo_widget.update_metrics(metrics)
 
     def _on_spo_status(self, status: str):
         logger.info(f"SPO status: {status}")
@@ -2251,7 +2457,7 @@ class AppController:
             self.view.browser_widget.clear_button.setEnabled(True)
             self.is_busy = True
             logger.info(
-                "[Combined] Sweep aborted — press Resume to continue with "
+                "[Combined] Sweep aborted - press Resume to continue with "
                 "the rest of the queue.")
             return
 
@@ -2290,14 +2496,16 @@ class AppController:
         manager is re-armed so the queue can move again.
         """
         status = ""
+        kept = False
         if experiment is not None:
             procedure = getattr(experiment, "procedure", None)
             status = getattr(procedure, "status", "")
-            self._discard_aborted_sweep(experiment)
+            kept = self._discard_aborted_sweep(experiment)
         logger.error(
-            "Sweep failed%s — its partial data has been discarded. "
-            "See the traceback above for the cause.",
+            "Sweep failed%s - %s. See the traceback above for the cause.",
             f" (status {status})" if status else "",
+            "every point had been read, so it kept the complete measurement"
+            if kept else "its partial data has been discarded",
         )
 
         # `_failed()` does not disarm the manager the way `abort()` does, but
@@ -2337,7 +2545,7 @@ class AppController:
             # Deliberately no count here: this runs inside a failure handler,
             # and poking at the queue's internals to produce a nicer message is
             # exactly where a second exception would strand the UI again.
-            logger.info("Sweeps remain in the queue — press Resume to continue.")
+            logger.info("Sweeps remain in the queue - press Resume to continue.")
         else:
             self._finalize_run()
             self._return_to_idle()
@@ -2457,6 +2665,7 @@ class AppController:
             
             # Group by channel number
             channel_data_map = {}
+            channel_areas = {}
             analysis_summary = []
             experiment_params = None
 
@@ -2473,6 +2682,9 @@ class AppController:
 
                 if not experiment_params and channel_params:
                     experiment_params = channel_params
+
+                channel_areas.setdefault(
+                    channel_num, self._sweep_area(channel_analysis, channel_params))
 
                 if channel_analysis:
                     channel_analysis['Channel'] = f"{channel_num}_{direction}"
@@ -2491,12 +2703,14 @@ class AppController:
             # Combine data for each channel
             all_channel_dfs = []
             for channel_num, data in sorted(channel_data_map.items()):
+                area = channel_areas.get(channel_num)
                 if 'Forward' in data and 'Reverse' in data:
-                    formatted_df = self._combine_forward_reverse_data(channel_num, data['Forward'], data['Reverse'])
-                elif 'Forward' in data:
-                    formatted_df = self._format_channel_dataframe(channel_num, data['Forward'], {})
-                elif 'Reverse' in data:
-                    formatted_df = self._format_channel_dataframe(channel_num, data['Reverse'], {})
+                    formatted_df = self._combine_forward_reverse_data(
+                        channel_num, data['Forward'], data['Reverse'], area)
+                elif 'Forward' in data or 'Reverse' in data:
+                    direction = 'Forward' if 'Forward' in data else 'Reverse'
+                    formatted_df = self._format_channel_dataframe(
+                        channel_num, data[direction], {"A": area})
                 else:
                     continue
                 all_channel_dfs.append(formatted_df)
@@ -2557,7 +2771,9 @@ class AppController:
                             analysis_summary.append(channel_analysis)
                         if not experiment_params and channel_params:
                             experiment_params = channel_params
-                        combined_df = self._format_channel_dataframe(channel, channel_data, channel_analysis)
+                        combined_df = self._format_channel_dataframe(
+                            channel, channel_data,
+                            self._with_area(channel_analysis, channel_params))
                         final_path = file_path.replace("_temp", "")
                         self.processed_files.add(key)
                 
@@ -2578,7 +2794,10 @@ class AppController:
                         reverse_analysis['Channel'] = f"{channel}_Reverse"
                         analysis_summary.append(reverse_analysis)
                     
-                    combined_df = self._combine_forward_reverse_data(channel, forward_data, reverse_data)
+                    combined_df = self._combine_forward_reverse_data(
+                        channel, forward_data, reverse_data,
+                        self._sweep_area(forward_analysis, forward_params)
+                        or self._sweep_area(reverse_analysis, reverse_params))
                     
                     base_dir = os.path.dirname(forward_path)
                     final_path = os.path.join(
@@ -2610,7 +2829,9 @@ class AppController:
                     if not experiment_params and single_params:
                         experiment_params = single_params
 
-                    combined_df = self._format_channel_dataframe(channel, single_data, single_analysis)
+                    combined_df = self._format_channel_dataframe(
+                        channel, single_data,
+                        self._with_area(single_analysis, single_params))
 
                     # Create a clean output file name (remove the direction)
                     base_dir = os.path.dirname(single_path)
@@ -2640,7 +2861,8 @@ class AppController:
             import traceback
             traceback.print_exc()
 
-    def _combine_forward_reverse_data(self, channel_num, forward_df, reverse_df):
+    def _combine_forward_reverse_data(self, channel_num, forward_df, reverse_df,
+                                      area_cm2=None):
         """
         Combine forward and reverse data into a single multi-index DataFrame.
         
@@ -2648,6 +2870,8 @@ class AppController:
             channel_num: Channel number
             forward_df: DataFrame with forward sweep data
             reverse_df: DataFrame with reverse sweep data
+            area_cm2: Device area; the current column is written as J in
+                mA/cm2 (audit D1), or as raw current if the area is unknown
         
         Returns:
             pd.DataFrame: Combined DataFrame with both directions
@@ -2657,23 +2881,15 @@ class AppController:
         
         data_map = {}
         
-        # Process forward data
-        if not forward_df.empty:
-            curr_col = 'Current (A)' if 'Current (A)' in forward_df.columns else 'Current'
-            volt_col = 'Voltage (V)' if 'Voltage (V)' in forward_df.columns else 'Voltage'
-            
-            if curr_col in forward_df.columns and volt_col in forward_df.columns:
-                data_map[(channel_num, "Forward", 'V')] = forward_df[volt_col].values
-                data_map[(channel_num, "Forward", 'J')] = forward_df[curr_col].values
-        
-        # Process reverse data
-        if not reverse_df.empty:
-            curr_col = 'Current (A)' if 'Current (A)' in reverse_df.columns else 'Current'
-            volt_col = 'Voltage (V)' if 'Voltage (V)' in reverse_df.columns else 'Voltage'
-            
-            if curr_col in reverse_df.columns and volt_col in reverse_df.columns:
-                data_map[(channel_num, "Reverse", 'V')] = reverse_df[volt_col].values
-                data_map[(channel_num, "Reverse", 'J')] = reverse_df[curr_col].values
+        for direction, frame in (("Forward", forward_df), ("Reverse", reverse_df)):
+            if frame.empty:
+                continue
+            curr_col = 'Current (A)' if 'Current (A)' in frame.columns else 'Current'
+            volt_col = 'Voltage (V)' if 'Voltage (V)' in frame.columns else 'Voltage'
+            if curr_col in frame.columns and volt_col in frame.columns:
+                label, values = current_column(frame[curr_col].values, area_cm2)
+                data_map[(channel_num, direction, 'V')] = frame[volt_col].values
+                data_map[(channel_num, direction, label)] = values
         
         if not data_map:
             return pd.DataFrame()
@@ -2755,7 +2971,7 @@ class AppController:
                         "Vmpp": "Vmpp (mV)",
                         "Jmpp": "Jmpp (mA/cm2)",
                         "Pmpp": "Pmpp (mW)",
-                        "Isc": "Isc (A)",
+                        "Isc": "Isc (mA)",
                         "Rsh": "Rsh (Ohm)",
                         "Rs": "Rs (Ohm)",
                         "A": "Area (cm2)",
@@ -2777,7 +2993,6 @@ class AppController:
                 f.write("[[ MEASUREMENT DATA ]]\n")
 
                 if not final_df.empty:
-                    final_df = final_df.round(6)
                     final_df.index = [''] * len(final_df)
 
                     header_ch = ["channel"] + [str(col[0]) for col in final_df.columns]
@@ -2787,7 +3002,10 @@ class AppController:
                     header_type = ["value"] + [str(col[2]) for col in final_df.columns]
                     f.write(",".join(header_type) + "\n")
 
-                    final_df.to_csv(f, header=False, index=True)
+                    # Significant figures, not fixed decimals: six decimals
+                    # erased low currents (see DATA_FLOAT_FORMAT).
+                    final_df.to_csv(f, header=False, index=True,
+                                    float_format=DATA_FLOAT_FORMAT)
 
             logger.info(f"Formatted report saved: {filepath}")
 
@@ -2850,6 +3068,26 @@ class AppController:
 
         return df, analysis_dict, parameters
 
+    @staticmethod
+    def _sweep_area(analysis, parameters):
+        """Device area (cm2) of one sweep: the metrics' `A`, else the run's
+        Device Area parameter (a sweep with no analysis block -- e.g. all
+        points at compliance -- still has its parameters). None if neither."""
+        area = valid_area((analysis or {}).get("A"))
+        if area is not None:
+            return area
+        pairs = parameters.items() if isinstance(parameters, dict) else (parameters or [])
+        for key, value in pairs:
+            if str(key).strip() == "Device Area":
+                return parse_area(value)
+        return None
+
+    def _with_area(self, analysis, parameters):
+        """`analysis` with its `A` filled in from the parameters if needed."""
+        out = dict(analysis or {})
+        out["A"] = self._sweep_area(analysis, parameters)
+        return out
+
     def _format_channel_dataframe(self, channel_num, df, analysis_dict):
         """
         Format a channel's data into a multi-index DataFrame for merging.
@@ -2871,8 +3109,12 @@ class AppController:
         if curr_col not in df.columns:
             return pd.DataFrame()
 
-        area = analysis_dict.get("Area", 1.0) if analysis_dict else 1.0
-        df['J'] = (df[curr_col] / area) * 1000.0
+        # The metrics key is "A". This looked up "Area", never found it and
+        # divided by 1.0, so single-direction reports held milliamps under a
+        # "J" label (audit D1). Callers now pass the sweep's area as "A".
+        label, values = current_column(
+            df[curr_col].values, (analysis_dict or {}).get("A"))
+        df['J'] = values
         df['V'] = df[volt_col]
 
         voltages = df['V'].values
@@ -2894,9 +3136,9 @@ class AppController:
 
                 data_map = {
                     (channel_num, dir1, 'V'): df1['V'],
-                    (channel_num, dir1, 'J'): df1['J'],
+                    (channel_num, dir1, label): df1['J'],
                     (channel_num, dir2, 'V'): df2['V'],
-                    (channel_num, dir2, 'J'): df2['J'],
+                    (channel_num, dir2, label): df2['J'],
                 }
             else:
                 direction = "Forward"
@@ -2906,7 +3148,7 @@ class AppController:
                         direction = "Reverse"
                 data_map = {
                     (channel_num, direction, 'V'): df['V'],
-                    (channel_num, direction, 'J'): df['J']
+                    (channel_num, direction, label): df['J']
                 }
         else:
             direction = "Forward"
@@ -2916,7 +3158,7 @@ class AppController:
                     direction = "Reverse"
             data_map = {
                 (channel_num, direction, 'V'): df['V'],
-                (channel_num, direction, 'J'): df['J']
+                (channel_num, direction, label): df['J']
             }
 
         max_len = max((len(arr) for arr in data_map.values()), default=0)

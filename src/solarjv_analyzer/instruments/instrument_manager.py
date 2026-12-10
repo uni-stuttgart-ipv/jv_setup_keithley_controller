@@ -134,13 +134,13 @@ class InstrumentManager:
         real cause under "Invalid session handle" errors.
         """
         if self.keithley is not None and not visa_session_open(self.keithley):
-            log.warning("Keithley handle is stale (VISA session closed) — reconnecting.")
+            log.warning("Keithley handle is stale (VISA session closed) - reconnecting.")
             self.keithley = None
 
     def _drop_stale_mux(self) -> None:
         """Forget a MUX whose serial port is already closed."""
         if self.mux is not None and not self.is_mux_alive():
-            log.warning("MUX handle is stale (serial port closed) — reconnecting.")
+            log.warning("MUX handle is stale (serial port closed) - reconnecting.")
             self.mux = None
 
     # ------------------------------------------------------------------
@@ -198,7 +198,7 @@ class InstrumentManager:
                 # Already closed (e.g. by another teardown path) — dropping
                 # the reference is all that is left to do. Attempting
                 # shutdown() here only logs a misleading InvalidSession error.
-                log.info("Keithley session already closed — releasing handle.")
+                log.info("Keithley session already closed - releasing handle.")
                 self.keithley = None
                 return
             try:

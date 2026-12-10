@@ -200,3 +200,18 @@ def test_the_debug_switch_moves_the_root_logger(app, fresh_dirs):
         win.close()
         win.deleteLater()
         app.processEvents()
+
+
+def test_the_analysis_tab_starts_at_the_procedure_s_contact_threshold(app):
+    """Two defaults, one number. The tab's text box is what the operator
+    actually runs with; if it disagrees with JVProcedure's default, the
+    physics test that pins the default (tests/analysis/
+    test_contact_gate_keeps_diagnostics.py) guards a value nobody uses."""
+    from solarjv_analyzer.gui.widgets.analysis_settings_tab import (
+        AnalysisSettingsTab)
+    from solarjv_analyzer.procedures.jv_procedure import JVProcedure
+
+    tab = AnalysisSettingsTab()
+    sent = tab.get_parameters()['contact_threshold']
+
+    assert sent == pytest.approx(float(JVProcedure().contact_threshold))

@@ -15,23 +15,20 @@ import os
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
+from solarjv_analyzer.gui.theme import (
+    MPP_POWER_COLOR as POWER_COLOR,
+    MPP_VOLTAGE_COLOR as VOLTAGE_COLOR,
+    SecondYAxis,
+)
+from solarjv_analyzer.gui.widgets.mpp_settings_group import (  # noqa: F401
+    MAX_RUN_TIME_MIN,
+    MppSettingsGroup,
+)
 from solarjv_analyzer.gui.widgets.single_channel_selector import SingleChannelSelector
-from solarjv_analyzer.gui.widgets.unit_field import UnitField
 from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
 
 logger = logging.getLogger(__name__)
 
-MAX_RUN_TIME_MIN = 180.0        # 3 hours, agreed with the professor
-
-POWER_COLOR = "#053a46"
-VOLTAGE_COLOR = "#c2410c"
-
-
-def _float_or_none(text):
-    try:
-        return float(str(text).strip())
-    except (TypeError, ValueError):
-        return None
 
 
 class MppParameterTab(QtWidgets.QWidget):
@@ -53,48 +50,11 @@ class MppParameterTab(QtWidgets.QWidget):
         form.setContentsMargins(0, 9, 0, 9)
         form.setVerticalSpacing(8)
 
-        # Every dimensioned field carries its own unit selector, as on the
-        # J-V tab. The unit is no longer baked into the label, so an operator
-        # who thinks in volts or in minutes is not doing arithmetic in their
-        # head before typing.
-        self.run_time_input = UnitField("time_min", 5.0, "min")
-        self.run_time_input.setToolTip(
-            f"Maximum {MAX_RUN_TIME_MIN:.0f} minutes (3 hours).")
-        form.addRow("Run Time:", self.run_time_input)
-
-        self.probe_step_input = UnitField("voltage", 0.010, "mV")
-        self.probe_step_input.setToolTip(
-            "How far the tracker steps when it probes for a better voltage.")
-        form.addRow("Probe Step:", self.probe_step_input)
-
-        self.probe_interval_input = UnitField("time_s", 60.0, "s")
-        self.probe_interval_input.setToolTip(
-            "How long it holds still between probes. One cycle is this plus "
-            "Probe Points x Data Interval, and the tracker moves one Probe "
-            "Step per cycle -- so this sets how fast it can travel.")
-        form.addRow("Probe Interval:", self.probe_interval_input)
-
-        self.data_interval_input = UnitField("time_s", 10.0, "s")
-        form.addRow("Data Interval:", self.data_interval_input)
-
-        self.probe_points_input = QtWidgets.QLineEdit("3")
-        form.addRow("Probe Points:", self.probe_points_input)
-
-        self.averages_input = QtWidgets.QLineEdit("10")
-        form.addRow("Averages per Point:", self.averages_input)
-
-        self.max_excursion_input = UnitField("voltage", 0.300, "mV")
-        self.max_excursion_input.setToolTip(
-            "The tracked voltage may not leave this window around the start. "
-            "Hitting it is counted and reported, not silently obeyed.")
-        form.addRow("Max Excursion:", self.max_excursion_input)
-
-        self._create_threshold_row(form)
-
-        self.preconditioning_input = UnitField("time_s", 5.0, "s")
-        self.preconditioning_input.setToolTip(
-            "Held at the start voltage before any data is recorded.")
-        form.addRow("Pre-conditioning:", self.preconditioning_input)
+        # The tracker settings themselves, shared verbatim with the J-V + MPP
+        # tab. The group carries no heading of its own, so its rows read as
+        # rows of this form -- which is what they used to be.
+        self.settings = MppSettingsGroup()
+        form.addRow(self.settings)
 
         # Built first because the Quick JV sweep needs to know which channel
         # to measure and asks the selector -- but added to the form LAST, so
@@ -117,34 +77,49 @@ class MppParameterTab(QtWidgets.QWidget):
         form.addRow(self.vmpp_card)
         form.addRow(self.channel_selector)
 
-    def _create_threshold_row(self, form):
-        """The noise gate, off by default.
+    # -- the shared settings, reachable as if they were still ours ---------
+    # Callers and tests have always said `tab.run_time_input`. That the field
+    # now lives one widget down is an implementation detail, not a change to
+    # this tab's surface.
+    @property
+    def run_time_input(self):
+        return self.settings.run_time_input
 
-        A 2% gate never opens anywhere the tracker actually operates — a 10 mV
-        probe near a maximum moves the power by well under 1%, because P(V) is
-        flat there — so switching it on at that value freezes the tracker at
-        its start voltage. It is here so real runs can tell us what scale
-        works, not because 2% is a sensible default.
-        """
-        row = QtWidgets.QWidget()
-        layout = QtWidgets.QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+    @property
+    def probe_step_input(self):
+        return self.settings.probe_step_input
 
-        self.threshold_check = QtWidgets.QCheckBox()
-        self.threshold_check.setChecked(False)
-        self.threshold_check.setToolTip(
-            "Off by default. A probe must beat the baseline by this much to "
-            "be kept; set too high, the tracker never moves.")
-        layout.addWidget(self.threshold_check)
+    @property
+    def probe_interval_input(self):
+        return self.settings.probe_interval_input
 
-        self.threshold_input = QtWidgets.QLineEdit("2.0")
-        self.threshold_input.setEnabled(False)
-        layout.addWidget(self.threshold_input)
-        layout.addStretch(1)
+    @property
+    def data_interval_input(self):
+        return self.settings.data_interval_input
 
-        self.threshold_check.toggled.connect(self.threshold_input.setEnabled)
-        form.addRow("Noise Threshold (%):", row)
+    @property
+    def probe_points_input(self):
+        return self.settings.probe_points_input
+
+    @property
+    def averages_input(self):
+        return self.settings.averages_input
+
+    @property
+    def max_excursion_input(self):
+        return self.settings.max_excursion_input
+
+    @property
+    def threshold_check(self):
+        return self.settings.threshold_check
+
+    @property
+    def threshold_input(self):
+        return self.settings.threshold_input
+
+    @property
+    def preconditioning_input(self):
+        return self.settings.preconditioning_input
 
     # -- validation -------------------------------------------------------
     def has_valid_start_voltage(self) -> bool:
@@ -160,48 +135,17 @@ class MppParameterTab(QtWidgets.QWidget):
         return self.channel_selector.selected_channel()
 
     def get_parameters(self) -> dict:
-        """Collect the MPP fields, falling back to the documented defaults.
-
-        Run time is capped here as well as in the procedure: the operator
-        should see the value that will actually be used.
-        """
-        # UnitField.value() already returns the base unit (minutes, seconds,
-        # volts), so the only conversions left are the two the procedure
-        # declares in millivolts.
-        run_time = min(abs(self.run_time_input.value(5.0)), MAX_RUN_TIME_MIN)
-
-        def number(field, default):
-            value = _float_or_none(field.text())
-            return default if value is None else value
-
+        """The shared tracker settings, plus the two this tab owns."""
         return {
-            "run_time": run_time,
+            **self.settings.get_parameters(),
             "start_voltage": self.vmpp_card.voltage(0.0),
-            "probe_step": abs(self.probe_step_input.value(0.010)) * 1000.0,
-            "probe_interval": abs(self.probe_interval_input.value(60.0)),
-            "data_interval": abs(self.data_interval_input.value(10.0)),
-            "probe_points": max(1, int(number(self.probe_points_input, 3))),
-            "averages_per_point": max(1, int(number(self.averages_input, 10))),
-            "max_excursion": abs(self.max_excursion_input.value(0.300)) * 1000.0,
-            "use_noise_threshold": bool(self.threshold_check.isChecked()),
-            "noise_threshold_percent": number(self.threshold_input, 2.0),
-            "preconditioning_time": abs(self.preconditioning_input.value(5.0)),
             "active_channel": self.get_selected_channel(),
         }
 
     def set_config_enabled(self, enabled: bool):
         """Lock every input while a run is in progress."""
-        for widget in (
-            self.run_time_input, self.probe_step_input,
-            self.probe_interval_input, self.data_interval_input,
-            self.probe_points_input, self.averages_input,
-            self.max_excursion_input, self.threshold_check,
-            self.preconditioning_input,
-        ):
-            widget.setEnabled(enabled)
+        self.settings.set_config_enabled(enabled)
         self.vmpp_card.set_config_enabled(enabled)
-        # Only meaningful when the gate is on, whatever the run state.
-        self.threshold_input.setEnabled(enabled and self.threshold_check.isChecked())
         self.channel_selector.set_config_enabled(enabled)
 
 
@@ -257,21 +201,10 @@ class MppWidget(QtWidgets.QWidget):
         self.power_curve = plot_item.plot(
             [], [], pen=pg.mkPen(POWER_COLOR, width=2))
 
-        self._voltage_view = pg.ViewBox()
-        plot_item.showAxis("right")
-        plot_item.scene().addItem(self._voltage_view)
-        right_axis = plot_item.getAxis("right")
-        right_axis.linkToView(self._voltage_view)
-        right_axis.setLabel("Tracked", units="V", color=VOLTAGE_COLOR)
-        right_axis.setPen(pg.mkPen(VOLTAGE_COLOR))
-        self._voltage_view.setXLink(plot_item)
-
-        self.voltage_curve = pg.PlotCurveItem(
-            pen=pg.mkPen(VOLTAGE_COLOR, width=2, style=QtCore.Qt.DashLine))
-        self._voltage_view.addItem(self.voltage_curve)
-
-        plot_item.vb.sigResized.connect(self._sync_voltage_view)
-        self._sync_voltage_view()
+        self._voltage_axis = SecondYAxis(
+            self.plot_widget, "Tracked", units="V", color=VOLTAGE_COLOR)
+        self.voltage_curve = self._voltage_axis.add_item(pg.PlotCurveItem(
+            pen=pg.mkPen(VOLTAGE_COLOR, width=2, style=QtCore.Qt.DashLine)))
 
         layout.addWidget(self.plot_widget)
 
@@ -288,22 +221,6 @@ class MppWidget(QtWidgets.QWidget):
         button_row.addWidget(self.open_report_button)
         layout.addLayout(button_row)
         return container
-
-    def _sync_voltage_view(self):
-        """Keep the second axis' box lined up with the first.
-
-        pyqtgraph does not lay out an added ViewBox for you; without this the
-        voltage trace is drawn at the wrong geometry.
-        """
-        view = getattr(self, "_voltage_view", None)
-        if view is None:
-            return
-        try:
-            plot_item = self.plot_widget.plotItem
-            view.setGeometry(plot_item.vb.sceneBoundingRect())
-            view.linkedViewChanged(plot_item.vb, view.XAxis)
-        except (RuntimeError, AttributeError):
-            pass                    # torn down mid-resize
 
     def _build_metrics_card(self):
         """Label/value grid, same treatment as SpoWidget's Live Metrics.
@@ -382,6 +299,12 @@ class MppWidget(QtWidgets.QWidget):
             raise ValueError("no time series block")
         # The LAST occurrence: a note could legitimately contain the marker.
         start = len(lines) - 1 - lines[::-1].index(marker)
+        # An SPO report has the same block, minus the Phase column every MPP
+        # report writes. Without this check an old JV+SPO report opened here
+        # as an MPP run, and the SPO loader behind this one never ran.
+        header = lines[start + 1].split(",") if start + 1 < len(lines) else []
+        if "Phase" not in (column.strip() for column in header):
+            raise ValueError("time series has no Phase column (not an MPP report)")
 
         times, powers, voltages = [], [], []
         for line in lines[start + 2:]:            # +2 skips the column header
@@ -406,9 +329,17 @@ class MppWidget(QtWidgets.QWidget):
         if summary in lines:
             head = lines.index(summary)
             try:
-                labels = lines[head + 1].split(",")[1:]   # drop "Channel"
-                values = lines[head + 2].split(",")[1:]
-                for label, value in zip(labels, values):
+                labels = lines[head + 1].split(",")[1:]   # past "Channel"
+                values = lines[head + 2].split(",")
+                # The channel is the summary's first column, and it is the
+                # one thing a reader cannot recover from anywhere else in the
+                # file. Dropping it along with its header is why a loaded
+                # report used to show "—" where the channel should be.
+                try:
+                    metrics["channel"] = int(float(values[0]))
+                except (ValueError, IndexError):
+                    pass
+                for label, value in zip(labels, values[1:]):
                     name = label.split(" (")[0].strip()
                     try:
                         metrics[name] = float(value)
@@ -434,7 +365,8 @@ class MppWidget(QtWidgets.QWidget):
         # autoRange() rescales now; enableAutoRange() only arms it for a next
         # update, which never comes for a static loaded curve.
         self.plot_widget.autoRange()
-        self._sync_voltage_view()
+        if getattr(self, "_voltage_axis", None) is not None:
+            self._voltage_axis.sync()
 
         self.on_mpp_finished(metrics, report_path=path)
         self.elapsed_label.setText(f"{times[-1]:.1f} s")
@@ -519,33 +451,11 @@ class MppWidget(QtWidgets.QWidget):
 
         Called from the window's closeEvent: a child widget's own closeEvent
         does NOT fire when its parent window closes, so this cannot be left to
-        `closeEvent`. `ViewBox.close()` is what unregisters it; the resize
-        connection goes first because it holds a bound method of this widget
-        and would otherwise keep the whole plot alive.
+        `closeEvent`.
         """
-        view, self._voltage_view = getattr(self, "_voltage_view", None), None
-        if view is None:
-            return
-        try:
-            self.plot_widget.plotItem.vb.sigResized.disconnect(
-                self._sync_voltage_view)
-        except (TypeError, RuntimeError):
-            pass                      # never connected, or already gone
-        try:
-            view.setXLink(None)
-            self.plot_widget.plotItem.getAxis("right").linkToView(None)
-        except (RuntimeError, AttributeError, TypeError):
-            pass
-        try:
-            scene = self.plot_widget.plotItem.scene()
-            if scene is not None:
-                scene.removeItem(view)
-        except (RuntimeError, AttributeError):
-            pass
-        try:
-            view.close()              # clear() + unregister()
-        except (RuntimeError, AttributeError):
-            pass
+        axis, self._voltage_axis = getattr(self, "_voltage_axis", None), None
+        if axis is not None:
+            axis.release()
         self.voltage_curve = None
 
     def closeEvent(self, event):

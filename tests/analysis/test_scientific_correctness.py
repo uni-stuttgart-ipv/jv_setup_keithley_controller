@@ -113,7 +113,7 @@ class TestHysteresisConsistency:
         """Forward branch I=-(0.1-0.1V), reverse branch I=-(0.2-0.2V) on the
         same exact voltage grid. The function averages duplicates, giving
         I_avg = -(0.15-0.15V): a linear cell with, analytically,
-          Voc = 1.0 V, Isc = 0.15 A, Vmpp = 0.5 V, Pmpp = 37.5 mW,
+          Voc = 1.0 V, Isc = 0.15 A (150 mA), Vmpp = 0.5 V, Pmpp = 37.5 mW,
           FF = Pmpp/(Voc*Isc) = 25.00% exactly (any linear cell has FF=25%).
         Mixing branches (e.g. Isc from the forward branch = 0.10 A with Pmax
         from the averaged curve) yields FF = 37.5% — a physically impossible
@@ -127,7 +127,7 @@ class TestHysteresisConsistency:
         m = compute_jv_metrics(np.r_[v_f, v_r], np.r_[i_f, i_r],
                                area_cm2=1.0, incident_power_mw_per_cm2=100.0)
 
-        assert m["Isc"] == approx(0.15, rel=0.01), "Isc must be from the averaged curve"
+        assert m["Isc"] == approx(150.0, rel=0.01), "Isc must be from the averaged curve"
         assert m["Voc"] == approx(1000.0, rel=0.01)
         assert m["Pmpp"] == approx(37.5, rel=0.01)
         assert m["FF"] == approx(25.0, abs=0.5), \
@@ -218,14 +218,19 @@ class TestResistanceLocality:
 
 class TestContactThresholdGate:
     """`contact_threshold` is a minimum |Isc| below which the cell is judged to
-    have a failed contact (or be dark), so the performance metrics are
-    suppressed to NaN rather than reported as if the cell were healthy.
+    have a failed contact (or be dark), so the metrics that would CLAIM power
+    generation are suppressed rather than reported as if the cell were healthy.
+
+    Metrics that merely describe the measured curve are still reported: they
+    stay honest at any magnitude, and they are the whole reason to measure a
+    cell that does not work. See tests/analysis/test_contact_gate_keeps_
+    diagnostics.py for that half of the contract.
 
     Ground truth is analytic: a pure shunt I = -V/R gives Isc = 0 exactly
     (the I(V) line passes through the origin), which is below any positive
     threshold; a 20 mA illuminated diode gives |Isc| = 20 mA >> 1 mA."""
 
-    def test_bad_contact_suppressed(self):
+    def test_bad_contact_suppresses_the_performance_claims(self):
         v = np.linspace(-0.2, 0.2, 81)
         i = -v / 500.0  # pure shunt: Isc = 0
 
@@ -234,8 +239,12 @@ class TestContactThresholdGate:
                                contact_threshold_a=1e-3)
 
         assert m["contact_ok"] is False
-        for k in ("EFF", "FF", "Voc", "Jsc", "Vmpp", "Jmpp", "Pmpp", "Isc"):
-            assert np.isnan(m[k]), f"{k} should be NaN for a bad-contact cell"
+        for k in ("EFF", "FF", "Vmpp", "Jmpp", "Pmpp"):
+            assert np.isnan(m[k]), f"{k} claims power generation; must be NaN"
+
+        # ...and the shunt resistance of this analytic resistor is still
+        # reported, because that is the number that identifies it as a shunt.
+        assert m["Rsh"] == approx(500.0, rel=0.05)
 
     def test_good_contact_passes(self):
         v = np.linspace(-0.05, 1.0, 211)

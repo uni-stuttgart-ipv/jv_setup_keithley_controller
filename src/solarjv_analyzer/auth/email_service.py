@@ -315,7 +315,7 @@ def _send_email(to_email: str, subject: str, html_body: str) -> Tuple[bool, str]
     if problem:
         # Log the specific cause for whoever has to fix it; tell the operator
         # something they can act on rather than a dead end.
-        logger.warning(f"SMTP not configured — email not sent. {problem}")
+        logger.warning(f"SMTP not configured - email not sent. {problem}")
         return False, ("Email service is not configured on this machine. "
                        "Contact the lab administrator.")
 
