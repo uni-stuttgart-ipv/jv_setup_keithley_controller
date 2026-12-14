@@ -347,3 +347,62 @@ def test_a_legacy_calibration_report_holding_amperes_opens_unchanged(
     path = tmp_path / "old_calibration.csv"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     _assert_current_is(_loaded_currents(window.controller, str(path)), "Forward")
+
+
+# ---------------------------------------------------------------------------
+# The MUX bypass (issue 21): the one cell is "Direct", and reads back
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("writer", [_run_multi_file, _run_single_file],
+                         ids=["one-file-per-channel", "all-channels-one-file"])
+def test_a_direct_report_names_no_pixel_and_reads_back(window, tmp_path, writer):
+    """Bypassed, the report must not claim pixel 1: Channel reads Direct,
+    the data header says Direct and a MUX line says why. The loader turned
+    every Channel field into an int and silently skipped anything else, so
+    a Direct report would have opened empty."""
+    c = window.controller
+    c._run_direct = True
+    path = writer(c, tmp_path, ["forward", "reverse"])
+    text = open(path, encoding="utf-8").read()
+
+    params = text.split("[[ EXPERIMENTAL PARAMETERS ]]\n")[1].splitlines()
+    row = dict(zip(params[0].split(","), params[1].split(",")))
+    assert row["MUX"] == "bypassed (direct)"
+    summary = text.split("[[ ANALYSIS SUMMARY ]]\n")[1].splitlines()
+    assert [r.split(",")[0] for r in summary[1:3]] == ["Direct_Forward",
+                                                       "Direct_Reverse"]
+    block = _data_block(path)
+    np.testing.assert_allclose(block[("Direct", "Forward", "J (mA/cm2)")],
+                               J, rtol=1e-6)
+
+    loaded = _loaded_currents(c, path)
+    assert set(loaded) == {"Forward", "Reverse"}
+    _assert_current_is(loaded, "Forward")
+
+
+def test_a_direct_per_channel_report_is_named_direct(window, tmp_path):
+    c = window.controller
+    c._run_direct = True
+    path = _run_multi_file(c, tmp_path, ["forward"])
+    assert os.path.basename(path).endswith("_direct.csv"), path
+
+
+def test_a_normal_report_has_no_mux_line(window, tmp_path):
+    path = _run_single_file(window.controller, tmp_path, ["forward"])
+    text = open(path, encoding="utf-8").read()
+    assert "MUX" not in text.split("[[ ANALYSIS SUMMARY ]]")[0]
+    assert ("1", "Forward", "J (mA/cm2)") in _data_block(path)
+
+
+def test_a_bypassed_run_measures_the_one_cell_only(window):
+    """Six ticked channels would otherwise sweep the same cell six times."""
+    c = window.controller
+    window.instrument_manager.set_mux_bypass(True)
+    try:
+        assert c._run_channels([1, 2, 3, 4, 5, 6]) == [1]
+        assert c._run_direct is True
+        assert c._channels_tag([1]) == "direct"
+    finally:
+        window.instrument_manager.set_mux_bypass(False)
+    assert c._run_channels([2, 5]) == [2, 5]
+    assert c._run_direct is False
+    assert c._channels_tag([2, 5]) == "ch2_5"

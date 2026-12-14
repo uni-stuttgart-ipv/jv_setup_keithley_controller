@@ -24,6 +24,10 @@ from pymeasure.experiment import Results
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
 from solarjv_analyzer.store.finalize import published_file
 from solarjv_analyzer.config import TIMESTAMP_FORMAT
+from solarjv_analyzer.utils.channel_label import (
+    DIRECT_CHANNEL, DIRECT_LABEL, MUX_BYPASSED_TEXT, channel_file_tag,
+    channel_label, parse_channel_label,
+)
 from solarjv_analyzer.utils.report_format import (
     CURRENT_COLUMN, DATA_FLOAT_FORMAT, J_COLUMN, LEGACY_J_COLUMN,
     current_column, legacy_current_scale, parse_area, valid_area,
@@ -98,6 +102,10 @@ class AppController:
             view: The main application window (JVAnalyzerWindow instance)
         """
         self.view = view
+        # True while the current J-V run measures one cell wired straight to
+        # the Keithley (Bypass MUX). Set when each run starts; the box cannot
+        # change during a run, so it holds until the run's reports are written.
+        self._run_direct = False
         self.finished_experiment_count = 0
         self.is_busy = False
 
@@ -304,7 +312,8 @@ class AppController:
         self.current_notes_text = procedure_params.pop('notes_text', '')
         self.current_save_notes = procedure_params.pop('save_notes', False)
         file_params = self.view.file_panel.get_parameters()
-        selected_channels = self.view.params_tab.get_selected_channels()
+        selected_channels = self._run_channels(
+            self.view.params_tab.get_selected_channels())
 
         if not selected_channels:
             logger.warning("No channels selected.")
@@ -443,9 +452,8 @@ class AppController:
         Queue experiments for single-file output mode.
         In single sweep mode, only forward sweeps are queued.
         """
-        channel_list_str = "_".join(map(str, channels))
         self.merged_file_path = os.path.join(
-            directory, f"{base}_{timestamp}_ch{channel_list_str}{ext}"
+            directory, f"{base}_{timestamp}_{self._channels_tag(channels)}{ext}"
         )
         self.merged_data_written = False
 
@@ -463,7 +471,7 @@ class AppController:
             forward_params['sweep_direction'] = 'Forward'
 
             forward_temp_path = os.path.join(
-                directory, f"{base}_{timestamp}_ch{channel_num}_forward_temp{ext}"
+                directory, f"{base}_{timestamp}_{self._ch_tag(channel_num)}_forward_temp{ext}"
             )
             forward_key = f"{channel_num}_forward"
             self.experiment_files[forward_key] = forward_temp_path
@@ -498,7 +506,7 @@ class AppController:
                 reverse_params['stop_voltage'] = params.get('start_voltage', 1.2)
 
                 reverse_temp_path = os.path.join(
-                    directory, f"{base}_{timestamp}_ch{channel_num}_reverse_temp{ext}"
+                    directory, f"{base}_{timestamp}_{self._ch_tag(channel_num)}_reverse_temp{ext}"
                 )
                 reverse_key = f"{channel_num}_reverse"
                 self.experiment_files[reverse_key] = reverse_temp_path
@@ -549,7 +557,7 @@ class AppController:
             # `experiment_files` and names the report via `_final_report_name`,
             # so the suffix never reaches the operator.
             forward_path = os.path.join(
-                directory, f"{base}_{timestamp}_ch{channel_num}_forward_temp{ext}"
+                directory, f"{base}_{timestamp}_{self._ch_tag(channel_num)}_forward_temp{ext}"
             )
             self.experiment_files[f"{channel_num}_forward"] = forward_path
 
@@ -581,7 +589,7 @@ class AppController:
                 reverse_params['stop_voltage'] = params.get('start_voltage', 1.2)
 
                 reverse_path = os.path.join(
-                    directory, f"{base}_{timestamp}_ch{channel_num}_reverse_temp{ext}"
+                    directory, f"{base}_{timestamp}_{self._ch_tag(channel_num)}_reverse_temp{ext}"
                 )
                 self.experiment_files[f"{channel_num}_reverse"] = reverse_path
 
@@ -928,12 +936,14 @@ class AppController:
             channel_num = None
             direction = 'Forward'
             try:
+                # parse_channel_label reads "Direct" (MUX bypassed) as the
+                # one cell; int() alone would drop the row silently.
                 if '_' in ch_str:
                     parts = ch_str.split('_', 1)
-                    channel_num = int(parts[0])
+                    channel_num = parse_channel_label(parts[0])
                     direction = parts[1] if parts[1] in ('Forward', 'Reverse') else 'Forward'
                 else:
-                    channel_num = int(ch_str)
+                    channel_num = parse_channel_label(ch_str)
             except ValueError:
                 continue
             if channel_num is not None:
@@ -949,7 +959,7 @@ class AppController:
             if not ch_str:
                 continue
             try:
-                channel_num = int(ch_str)
+                channel_num = parse_channel_label(ch_str)
             except ValueError:
                 continue
 
@@ -1475,7 +1485,7 @@ class AppController:
         instr_dict = self.view.active_instr_tab.get_parameters()
         mpp_params = combined_tab.get_mpp_parameters()
 
-        selected_channels = combined_tab.get_selected_channels()
+        selected_channels = self._run_channels(combined_tab.get_selected_channels())
         if not selected_channels:
             logger.warning("No channels selected.")
             return
@@ -1570,9 +1580,9 @@ class AppController:
             return
 
         # JV file path (same as single-file mode)
-        channel_list_str = "_".join(map(str, selected_channels))
+        channels_tag = self._channels_tag(selected_channels)
         self.merged_file_path = os.path.join(
-            directory, f"{base}_{filename_timestamp}_ch{channel_list_str}{ext}"
+            directory, f"{base}_{filename_timestamp}_{channels_tag}{ext}"
         )
         self.merged_data_written = False
 
@@ -1626,7 +1636,7 @@ class AppController:
 
             fwd_temp_path = os.path.join(
                 directory,
-                f"{base}_{filename_timestamp}_ch{channel_num}_forward_temp{ext}"
+                f"{base}_{filename_timestamp}_{self._ch_tag(channel_num)}_forward_temp{ext}"
             )
             self.experiment_files[f"{channel_num}_forward"] = fwd_temp_path
 
@@ -1664,7 +1674,7 @@ class AppController:
 
                 rev_temp_path = os.path.join(
                     directory,
-                    f"{base}_{filename_timestamp}_ch{channel_num}_reverse_temp{ext}"
+                    f"{base}_{filename_timestamp}_{self._ch_tag(channel_num)}_reverse_temp{ext}"
                 )
                 self.experiment_files[f"{channel_num}_reverse"] = rev_temp_path
 
@@ -1835,15 +1845,46 @@ class AppController:
             except Exception as e:
                 logger.error(f"[Combined] JV abort failed: {e}")
 
+    # -- channel naming, including the MUX bypass (issue 21) ----------------
+
+    def _run_channels(self, selected):
+        """The channels this run measures, and whether the MUX is bypassed.
+
+        Bypassed, it is the one directly wired cell, whatever is ticked:
+        otherwise six ticked channels would sweep that cell six times.
+        """
+        manager = getattr(self.view, "instrument_manager", None)
+        self._run_direct = getattr(manager, "mux_bypassed", False) is True
+        return [DIRECT_CHANNEL] if self._run_direct else selected
+
+    def _ch_tag(self, channel) -> str:
+        """`ch3`, or `direct` with the MUX bypassed - for file names."""
+        return channel_file_tag(channel, self._run_direct)
+
+    def _channels_tag(self, channels) -> str:
+        """`ch1_3_5` for a merged file, or `direct`."""
+        if self._run_direct:
+            return channel_file_tag(DIRECT_CHANNEL, True)
+        return "ch" + "_".join(map(str, channels))
+
+    def _ch_label(self, channel) -> str:
+        """`3`, or `Direct` - the report's Channel field."""
+        return channel_label(channel, self._run_direct)
+
+    def _ch_column(self, channel):
+        """The [[ MEASUREMENT DATA ]] channel header: the number, or Direct."""
+        return DIRECT_LABEL if self._run_direct else channel
+
     def _final_report_name(self, timestamp: str, channel: int) -> str:
-        """`<operator's name>_<timestamp>_ch<N>.csv` for a per-channel report.
+        """`<operator's name>_<timestamp>_ch<N>.csv` for a per-channel report
+        (`..._direct.csv` with the MUX bypassed).
 
         Falls back to "Output" only when nothing was typed, which the filename
         validation should already prevent.
         """
         base = getattr(self, "_run_base_name", "") or "Output"
         ext = getattr(self, "_run_ext", "") or ".csv"
-        return f"{base}_{timestamp}_ch{channel}{ext}"
+        return f"{base}_{timestamp}_{self._ch_tag(channel)}{ext}"
 
     @staticmethod
     def _finite(value):
@@ -2714,7 +2755,7 @@ class AppController:
                     channel_num, self._sweep_area(channel_analysis, channel_params))
 
                 if channel_analysis:
-                    channel_analysis['Channel'] = f"{channel_num}_{direction}"
+                    channel_analysis['Channel'] = f"{self._ch_label(channel_num)}_{direction}"
                     analysis_summary.append(channel_analysis)
 
                 # Store data for combining
@@ -2794,7 +2835,7 @@ class AppController:
                     if os.path.exists(file_path):
                         channel_data, channel_analysis, channel_params = self._parse_temp_file(file_path)
                         if channel_analysis:
-                            channel_analysis['Channel'] = f"{channel}"
+                            channel_analysis['Channel'] = self._ch_label(channel)
                             analysis_summary.append(channel_analysis)
                         if not experiment_params and channel_params:
                             experiment_params = channel_params
@@ -2811,14 +2852,14 @@ class AppController:
                     
                     forward_data, forward_analysis, forward_params = self._parse_temp_file(forward_path)
                     if forward_analysis:
-                        forward_analysis['Channel'] = f"{channel}_Forward"
+                        forward_analysis['Channel'] = f"{self._ch_label(channel)}_Forward"
                         analysis_summary.append(forward_analysis)
                     if not experiment_params and forward_params:
                         experiment_params = forward_params
                     
                     reverse_data, reverse_analysis, reverse_params = self._parse_temp_file(reverse_path)
                     if reverse_analysis:
-                        reverse_analysis['Channel'] = f"{channel}_Reverse"
+                        reverse_analysis['Channel'] = f"{self._ch_label(channel)}_Reverse"
                         analysis_summary.append(reverse_analysis)
                     
                     combined_df = self._combine_forward_reverse_data(
@@ -2851,7 +2892,7 @@ class AppController:
 
                     single_data, single_analysis, single_params = self._parse_temp_file(single_path)
                     if single_analysis:
-                        single_analysis['Channel'] = f"{channel}"
+                        single_analysis['Channel'] = self._ch_label(channel)
                         analysis_summary.append(single_analysis)
                     if not experiment_params and single_params:
                         experiment_params = single_params
@@ -2915,8 +2956,9 @@ class AppController:
             volt_col = 'Voltage (V)' if 'Voltage (V)' in frame.columns else 'Voltage'
             if curr_col in frame.columns and volt_col in frame.columns:
                 label, values = current_column(frame[curr_col].values, area_cm2)
-                data_map[(channel_num, direction, 'V')] = frame[volt_col].values
-                data_map[(channel_num, direction, label)] = values
+                key = self._ch_column(channel_num)
+                data_map[(key, direction, 'V')] = frame[volt_col].values
+                data_map[(key, direction, label)] = values
         
         if not data_map:
             return pd.DataFrame()
@@ -2965,6 +3007,9 @@ class AppController:
                         (k, v) for k, v in parameters
                         if k not in exclude_keys and not k.startswith("Channel ")
                     ]
+                    if self._run_direct:
+                        # No pixel: the cell was wired straight to the Keithley.
+                        filtered_params.append(("MUX", MUX_BYPASSED_TEXT))
                     if filtered_params:
                         param_dict = dict(filtered_params)
                         param_df = pd.DataFrame([param_dict])
@@ -3129,6 +3174,7 @@ class AppController:
         """
         if df.empty:
             return pd.DataFrame()
+        channel_num = self._ch_column(channel_num)   # the column header
 
         curr_col = 'Current (A)' if 'Current (A)' in df.columns else 'Current'
         volt_col = 'Voltage (V)' if 'Voltage (V)' in df.columns else 'Voltage'
