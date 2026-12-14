@@ -175,7 +175,12 @@ the registry at four. Regression test in
 
 ## Combined-view plot symmetry
 
-The JV and SPO canvases must stay pixel-matched.
+The JV and MPP plots must line up as a pair: same frame size, same height of
+data area. The MPP plot's tracked-voltage axis sits on its right, inside the
+frame, so its data area is narrower by that axis (about 57 px). That is
+intended: padding the JV plot to match leaves a blank strip beside it, which
+was tried and looks worse. `tools/render_preview.py` adds the axis back
+before comparing widths.
 `_set_plot_widget_chrome_visible(False)` hides the pymeasure `PlotWidget`'s
 internal chrome (axis selectors, coordinates label, margins) in the combined
 view and restores it for Advanced; both plots get `theme.style_plot()` (fixed

@@ -161,22 +161,28 @@ def _run_checks(window, failures):
     if missing:
         failures.append(f"controller-bound attributes missing: {missing}")
 
-    # Combined-view plot symmetry: JV and MPP canvases must stay pixel-matched.
-    # (The combined tab's second plot was SPO; it is now the MPP tracker.)
-    # Compare the ViewBox (the actual data-plotting area), which is the true
-    # "canvas" — the widget frame includes the left axis (pinned to 60px on
-    # both) and heading chrome that legitimately differ in height.
+    # Combined-view plot symmetry: the JV and MPP plots must line up as a pair.
+    # Compare the ViewBox (the actual data-plotting area); the widget frame
+    # includes heading chrome that legitimately differs in height.
+    # The MPP plot carries a second y-axis (tracked voltage) on its right,
+    # inside the same frame, so its data area is narrower by exactly that
+    # axis. That is intended: padding the JV plot to match would leave a
+    # blank strip beside it. Add the axis back before comparing widths.
     jv = window.plot_widget.plot.getViewBox()
-    mpp = window.combined_mpp_plot.getPlotItem().getViewBox()
+    mpp_item = window.combined_mpp_plot.getPlotItem()
+    mpp = mpp_item.getViewBox()
     jv_r = jv.sceneBoundingRect()
     mpp_r = mpp.sceneBoundingRect()
-    dw = abs(jv_r.width() - mpp_r.width())
+    right = mpp_item.getAxis("right")
+    right_w = right.width() if right.isVisible() else 0.0
+    dw = abs(jv_r.width() - (mpp_r.width() + right_w))
     dh = abs(jv_r.height() - mpp_r.height())
     if dw > 4 or dh > 12:
         failures.append(
             f"combined plot canvases misaligned: "
             f"JV={jv_r.width():.0f}x{jv_r.height():.0f} "
             f"MPP={mpp_r.width():.0f}x{mpp_r.height():.0f} "
+            f"+ {right_w:.0f}px voltage axis "
             f"(delta {dw:.0f}px/{dh:.0f}px)"
         )
 
