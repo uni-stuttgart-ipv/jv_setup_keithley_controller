@@ -71,7 +71,14 @@ SPC writes its hold (`hold=… A`, compliance) when it starts.
       opens in that mode's folder with the experiment name; the PNG opens.
 - [ ] The SPC report reaches the S: drive SPC folder.
 
-## 9. Nothing hides a running hold
+## 9. Scrolling never changes a field
+
+- [ ] With the mouse wheel (and the trackpad, if the lab PC has one), scroll
+      the sidebar with the pointer passing over Sense Mode, a unit selector
+      and Averages per Sample. **None of them changes, and the sidebar
+      scrolls.** (Offscreen tests cannot check the scrolling part.)
+
+## 10. Nothing hides a running hold
 
 - [ ] During a hold, click **JV + MPP**, pick another mode in the drop-down,
       press **Open**, and press **Open SPC Report…**: each is refused with a

@@ -164,6 +164,13 @@ margins; hide/restore only via `_set_plot_widget_chrome_visible`.
   margins before scaling.
 - **Unhandled exceptions in Qt slots abort the whole process** (qFatal) —
   validate inputs *before* mutating state like `is_busy`.
+- **The mouse wheel changes any QComboBox / QSpinBox under the pointer**,
+  clicked or not: scrolling the sidebar flipped Sense Mode and unit
+  selectors. `gui/wheel_guard.py` (installed once in `main.py`) ignores the
+  wheel on all of them so the panel scrolls instead — don't add per-widget
+  `wheelEvent` overrides. Offscreen tests can't see the panel scroll (Qt
+  only passes real mouse events up); they check the field leaves the event
+  unaccepted. `tests/gui/test_wheel_guard.py`.
 
 ## Verifying a UI change
 

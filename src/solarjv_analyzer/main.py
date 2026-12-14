@@ -64,6 +64,11 @@ def main():
     load_design_fonts()
     apply_global_plot_config()
 
+    # Scrolling must never change a drop-down or a number box under the
+    # pointer (it flipped Sense Mode and unit selectors). Before any window.
+    from solarjv_analyzer.gui.wheel_guard import install_wheel_guard
+    install_wheel_guard(app)
+
     # Apply a shared modern style to ALL popups/dialogs app-wide (QMessageBox,
     # QInputDialog, QDialog, ...) so they match the main/calibration window
     # look regardless of which window spawns them. Windows still set their
