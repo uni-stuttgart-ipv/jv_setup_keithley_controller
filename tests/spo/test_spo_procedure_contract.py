@@ -331,3 +331,47 @@ def test_a_subclass_report_can_carry_an_extra_column(tmp_path):
                     "0.0,1.2,0.0,0.0,OK\n"
                     "1.0,21.0,0.0,0.0,COMPLIANCE\n")
     assert not os.path.exists(report.raw_path), "verified, so discarded"
+
+
+# --- the MUX bypass (issue 21) ----------------------------------------------
+
+class _BypassedManager:
+    """What the instrument manager looks like with Bypass MUX ticked."""
+    mux_bypassed = True
+    mux = None
+    keithley = None
+
+
+def test_a_bypassed_hold_never_touches_a_mux_and_says_direct(tmp_path, clock):
+    """With the cell wired straight to the Keithley the report must not
+    claim a pixel: Channel reads Direct and a MUX line says why."""
+    keithley = Keithley(READINGS)
+    proc = SpoProcedure(instrument=keithley, mux=None, manager=_BypassedManager(),
+                        username="tester",
+                        csv_path=str(tmp_path / "spo_direct_raw.csv"))
+    proc.hold_voltage = -0.85
+    proc.hold_duration = 3.0
+    proc.sampling_interval = 1.0
+    proc.preconditioning_time = 0.5
+    proc.active_channel = 1
+    proc.sense_mode = "4-wire"
+    proc.compliance_current = 0.05
+    proc.nplc = 1.0
+    proc.device_area = 0.09
+    proc.emit = lambda topic, record: None
+    proc.should_stop = lambda: False
+
+    proc.startup()
+    assert proc.mux is None, "startup() fetched a MUX despite the bypass"
+    proc.execute()
+    proc.shutdown()
+    target = proc.report.finalize({"Mean Power": 1.4}, {"Mean Power": "mW"})
+
+    with open(target, encoding="utf-8") as fh:
+        report = fh.read()
+    assert (
+        "Hold Voltage (V),Hold Duration (s),Sampling Interval (s),"
+        "Pre-conditioning Time (s),Channel,MUX,Device Area (cm2),User Name\n"
+        "-0.85,3.0,1.0,0.5,Direct,bypassed (direct),0.09,tester\n"
+    ) in report
+    assert "[[ ANALYSIS SUMMARY ]]\nChannel,Mean Power (mW)\nDirect,1.4\n" in report

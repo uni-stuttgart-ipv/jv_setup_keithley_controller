@@ -21,6 +21,7 @@ from PyQt5 import QtCore
 from pymeasure.experiment.parameters import FloatParameter, IntegerParameter
 
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
+from solarjv_analyzer.utils.channel_label import channel_file_tag
 from solarjv_analyzer.utils.directory_manager import DirectoryManager
 from solarjv_analyzer.spo.spo_report import SpoReport
 
@@ -126,7 +127,7 @@ class SpoProcedure(JVProcedure):
             "Hold Duration": (float(self.hold_duration), "s"),
             "Sampling Interval": (float(self.sampling_interval), "s"),
             "Pre-conditioning Time": (float(self.preconditioning_time), "s"),
-            "Channel": (channel, ""),
+            **self._channel_rows(channel),
             "Device Area": (float(self.device_area), "cm2"),
             "User Name": (self.username or self.user_name or "", ""),
         }
@@ -206,7 +207,8 @@ class SpoProcedure(JVProcedure):
                 timestamp = time.strftime("%Y-%m-%dT%H-%M-%S")
                 self._csv_path = os.path.join(
                     directory,
-                    f"{self.MODE_NAME.lower()}_ch{channel}_{timestamp}_raw.csv"
+                    f"{self.MODE_NAME.lower()}_"
+                    f"{channel_file_tag(channel, self.mux_bypassed)}_{timestamp}_raw.csv"
                 )
 
             self._report = self.REPORT_CLASS(self._csv_path)

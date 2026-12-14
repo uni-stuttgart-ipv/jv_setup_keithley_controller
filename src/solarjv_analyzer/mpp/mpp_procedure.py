@@ -38,6 +38,7 @@ from pymeasure.experiment.parameters import (
     BooleanParameter, FloatParameter, IntegerParameter)
 
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
+from solarjv_analyzer.utils.channel_label import channel_file_tag
 from solarjv_analyzer.utils.directory_manager import DirectoryManager
 from solarjv_analyzer.mpp.mpp_report import MppReport
 
@@ -342,7 +343,8 @@ class MppProcedure(JVProcedure):
                 dir_manager.set_mode(previous_mode)
             timestamp = time.strftime("%Y-%m-%dT%H-%M-%S")
             self._csv_path = os.path.join(
-                directory, f"mpp_ch{channel}_{timestamp}_raw.csv")
+                directory,
+                f"mpp_{channel_file_tag(channel, self.mux_bypassed)}_{timestamp}_raw.csv")
 
         self._report = MppReport(self._csv_path)
         self._report.init({
@@ -357,7 +359,7 @@ class MppProcedure(JVProcedure):
             "Noise Threshold": (
                 f"{float(self.noise_threshold_percent)}%"
                 if self.use_noise_threshold else "off", ""),
-            "Channel": (int(self.active_channel), ""),
+            **self._channel_rows(int(self.active_channel)),
             "Device Area": (float(self.device_area), "cm2"),
             "User Name": (self.username or "", ""),
         })

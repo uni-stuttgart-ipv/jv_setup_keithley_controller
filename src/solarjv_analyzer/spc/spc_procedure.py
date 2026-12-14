@@ -101,7 +101,7 @@ class SpcProcedure(SpoProcedure):
             "Hold Duration": (float(self.hold_duration), "s"),
             "Sampling Interval": (float(self.sampling_interval), "s"),
             "Pre-conditioning Time": (float(self.preconditioning_time), "s"),
-            "Channel": (channel, ""),
+            **self._channel_rows(channel),
             "Device Area": (float(self.device_area), "cm2"),
             "Sense Mode": (self.sense_mode, ""),
             "User Name": (self.username or self.user_name or "", ""),

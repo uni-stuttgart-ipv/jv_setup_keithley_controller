@@ -21,6 +21,9 @@ from pymeasure.experiment.parameters import (
 )
 
 from solarjv_analyzer.analysis.analysis import compute_jv_metrics, ANALYSIS_LABELS_UNITS
+from solarjv_analyzer.utils.channel_label import (
+    MUX_BYPASSED_TEXT, channel_label,
+)
 from solarjv_analyzer.instruments.instrument_manager import visa_session_open
 
 # Configure module logger
@@ -132,6 +135,10 @@ class JVProcedure(Procedure):
         self.mux = mux
         self.instrument = instrument
         self._sim = bool(self.simulation)
+        # The MUX bypass (cell wired straight to the Keithley), as it stood
+        # when the run was built; it cannot change during a run. `is True`,
+        # not bool(): a mock manager's attribute is truthy.
+        self.mux_bypassed = getattr(manager, "mux_bypassed", False) is True
 
         # Data storage
         self._voltages = []
@@ -637,6 +644,29 @@ class JVProcedure(Procedure):
     # -------------------------------------------------------------------------
     # Lifecycle Methods
     # -------------------------------------------------------------------------
+
+    def check_parameters(self):
+        """pymeasure's check, except that no MUX is allowed while bypassed.
+
+        pymeasure's Worker calls this before a run and refuses any parameter
+        that is None. With the MUX bypassed there is deliberately no MUX, so
+        that one parameter is skipped - only then. A run without a MUX that
+        is NOT bypassed is still refused, as before.
+        """
+        if not (self.mux_bypassed and self.mux is None):
+            return super().check_parameters()
+        for name, parameter in self._parameters.items():
+            if name != "mux" and getattr(self, name) is None:
+                raise NameError("Missing {} '{}' in {}".format(
+                    parameter.__class__, name, self.__class__))
+
+    def _channel_rows(self, channel) -> dict:
+        """The Channel line of `[[ EXPERIMENTAL PARAMETERS ]]`, plus a MUX
+        line when bypassed, so the data is never taken for pixel 1."""
+        rows = {"Channel": (channel_label(channel, self.mux_bypassed), "")}
+        if self.mux_bypassed:
+            rows["MUX"] = (MUX_BYPASSED_TEXT, "")
+        return rows
 
     def startup(self):
         """Initialize instrument connections."""
