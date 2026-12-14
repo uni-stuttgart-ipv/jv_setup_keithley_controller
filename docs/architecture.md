@@ -166,6 +166,17 @@ recovery.
 ### SPO module
 - `SpoProcedure` inherits `JVProcedure` — shares `_write()`, `_query()`,
   `_safety_abort()`, MUX handling.
+- A hold that differs from SPO only in what it sources and measures (SPC)
+  subclasses `SpoProcedure` / `SpoReport` and overrides the hooks:
+  `_configure_source`, `_configure_measurement`, `_measure_point`,
+  `_log_sample`, `_report_parameters`, `_describe_hold`, plus `MODE_NAME`
+  (logs, folder, file prefix) and `REPORT_CLASS`; on the report,
+  `RAW_HEADER`, `SERIES_HEADER` and `_series_line`. The loop, timing,
+  pre-conditioning, retry, journal and abort stay in `SpoProcedure.execute`.
+  `tests/spo/test_spo_procedure_contract.py` pins SPO's SCPI sequence and
+  file bytes, so a hook change that alters SPO fails there.
+- `SpoWorker` is not SPO-specific (Quick JV runs a `JVProcedure` on it);
+  SPC reuses it rather than subclassing.
 - Quick JV (to find Vmpp) runs **in memory only** via `SpoWorker`, not the
   PyMeasure Manager.
 - The raw CSV is flushed with `fsync` after every row — crash-safe by design.

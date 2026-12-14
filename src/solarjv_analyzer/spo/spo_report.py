@@ -56,6 +56,9 @@ class SpoReport:
     """Writes the raw SPO time-series CSV and the final formatted report."""
 
     RAW_HEADER = ["Time (s)", "Voltage (V)", "Current (A)", "Power (W)"]
+    # The `[[ TIME SERIES DATA ]]` header; `_series_line` writes its rows.
+    SERIES_HEADER = "Time (s),Voltage (V),Current (A),Power (mW)"
+    MODE_NAME = "SPO"          # log messages only
 
     def __init__(self, filepath: str):
         """
@@ -102,12 +105,18 @@ class SpoReport:
         self._writer.writerow(self.RAW_HEADER)
         self._flush()
 
-    def write_row(self, time_s: float, voltage_v: float, current_a: float, power_w: float):
-        """Append one measurement sample and flush it to disk immediately."""
-        if self._writer is None:
-            raise RuntimeError("SpoReport.write_row() called before init().")
+    def write_row(self, time_s: float, voltage_v: float, current_a: float,
+                  power_w: float, *extra):
+        """Append one measurement sample and flush it to disk immediately.
 
-        row = [round(float(time_s), 4), float(voltage_v), float(current_a), float(power_w)]
+        `extra` holds a subclass's additional columns (after Power), in
+        `RAW_HEADER` order. SPO has none.
+        """
+        if self._writer is None:
+            raise RuntimeError(f"{type(self).__name__}.write_row() called before init().")
+
+        row = [round(float(time_s), 4), float(voltage_v), float(current_a),
+               float(power_w), *extra]
         self._writer.writerow(row)
         self._flush()
         self._rows.append(row)
@@ -195,13 +204,13 @@ class SpoReport:
                     f.write("\n\n")
 
                 f.write("[[ TIME SERIES DATA ]]\n")
-                f.write("Time (s),Voltage (V),Current (A),Power (mW)\n")
-                for time_s, voltage_v, current_a, power_w in self._rows:
-                    f.write(f"{time_s},{voltage_v},{current_a},{power_w * 1000.0}\n")
+                f.write(self.SERIES_HEADER + "\n")
+                for row in self._rows:
+                    f.write(self._series_line(row) + "\n")
 
-            logger.info(f"SPO formatted report saved: {target}")
+            logger.info(f"{self.MODE_NAME} formatted report saved: {target}")
         except Exception as e:
-            logger.error(f"Failed to write SPO formatted report: {e}")
+            logger.error(f"Failed to write {self.MODE_NAME} formatted report: {e}")
             # The report did not survive, so the journal is now the only copy
             # of this hold. Give it its final name so the sweeper publishes it
             # exactly as it did when the journal carried that name throughout.
@@ -220,6 +229,12 @@ class SpoReport:
 
         return target
 
+    @staticmethod
+    def _series_line(row) -> str:
+        """One `[[ TIME SERIES DATA ]]` row from a journal row: power in mW."""
+        time_s, voltage_v, current_a, power_w = row
+        return f"{time_s},{voltage_v},{current_a},{power_w * 1000.0}"
+
     def _report_is_complete(self, path: str) -> bool:
         """Re-read the report and check it holds every row we measured.
 
@@ -233,7 +248,7 @@ class SpoReport:
             with open(path, "r", encoding="utf-8") as handle:
                 lines = handle.read().splitlines()
         except OSError as exc:
-            logger.error(f"Could not read back the SPO report {path}: {exc}")
+            logger.error(f"Could not read back the {self.MODE_NAME} report {path}: {exc}")
             return False
 
         # Search from the END. Operator notes are written verbatim into a
@@ -242,7 +257,7 @@ class SpoReport:
         # rows are numeric and can never collide with it.
         label = "[[ TIME SERIES DATA ]]"
         if label not in lines:
-            logger.error(f"The SPO report {path} has no time-series section.")
+            logger.error(f"The {self.MODE_NAME} report {path} has no time-series section.")
             return False
         marker = len(lines) - 1 - lines[::-1].index(label)
 
@@ -250,7 +265,7 @@ class SpoReport:
         written = [line for line in lines[marker + 2:] if line.strip()]
         if len(written) != len(self._rows):
             logger.error(
-                f"The SPO report {path} holds {len(written)} rows but "
+                f"The {self.MODE_NAME} report {path} holds {len(written)} rows but "
                 f"{len(self._rows)} were measured.")
             return False
         return True
@@ -275,10 +290,10 @@ class SpoReport:
             from solarjv_analyzer.store.finalize import promote
             promote(raw, self.filepath)
             logger.info(
-                f"Kept the raw SPO time series as "
+                f"Kept the raw {self.MODE_NAME} time series as "
                 f"{os.path.basename(self.filepath)}; it will reach the store.")
         except OSError as exc:
-            logger.warning(f"Could not rescue the raw SPO journal {raw}: {exc}")
+            logger.warning(f"Could not rescue the raw {self.MODE_NAME} journal {raw}: {exc}")
 
     def _discard_raw(self, report_path: str):
         """Remove the raw journal now that the report has replaced it."""
@@ -298,21 +313,21 @@ class SpoReport:
             # janitor would eventually remove it, where the old layout had it
             # published. Same outcome as before, reached deliberately.
             logger.warning(
-                f"Keeping the raw SPO CSV {os.path.basename(raw)}: the report "
+                f"Keeping the raw {self.MODE_NAME} CSV {os.path.basename(raw)}: the report "
                 "could not be verified.")
             self._promote_raw()
             return
         try:
             os.remove(raw)
             logger.info(
-                f"Raw SPO CSV discarded after a verified report: "
+                f"Raw {self.MODE_NAME} CSV discarded after a verified report: "
                 f"{os.path.basename(raw)}")
         except OSError as exc:
             # A write-once share refuses deletes, and Windows refuses them
             # while any handle is still open. Neither is a failure of the run:
             # the report is written and safe, so say so and move on.
             logger.warning(
-                f"Could not remove the raw SPO CSV {os.path.basename(raw)}: "
+                f"Could not remove the raw {self.MODE_NAME} CSV {os.path.basename(raw)}: "
                 f"{exc}")
 
     def _default_report_path(self) -> str:

@@ -36,6 +36,12 @@ class SpoProcedure(JVProcedure):
 
     DATA_COLUMNS = ["Channel", "Time (s)", "Voltage (V)", "Current (A)", "Power (W)"]
 
+    # What a subclass changes (SPC holds a current instead). Everything else
+    # -- pre-conditioning, sample timing, retry, journal, abort, MUX -- is
+    # this class's loop, shared as it is.
+    MODE_NAME = "SPO"          # logs, results folder, file-name prefix
+    REPORT_CLASS = SpoReport
+
     # ---------------------------------------------------------------------
     # SPO-specific parameters
     hold_voltage = FloatParameter("Hold Voltage", units="V", default=0.6)
@@ -70,10 +76,7 @@ class SpoProcedure(JVProcedure):
         time.sleep(0.1)
         self._check_errors("After reset")
 
-        self._write(":SOUR:FUNC VOLT", "Source function")
-        self._write(":SOUR:VOLT:MODE FIX", "Fixed voltage mode")
-        self._write(f":SOUR:VOLT {float(self.hold_voltage)}", "Hold voltage")
-        self._write(":SENS:FUNC 'CURR'", "Measure current")
+        self._configure_source()
 
         # Sense mode, which `*RST` above has just reset to 2-wire. Without
         # this the SPO hold ran 2-wire no matter what the operator selected,
@@ -86,14 +89,58 @@ class SpoProcedure(JVProcedure):
         sense_cmd = ":SYST:RSEN ON" if self.sense_mode == "4-wire" else ":SYST:RSEN OFF"
         self._write(sense_cmd, f"Sense mode: {self.sense_mode}")
 
+        self._configure_measurement()
+        self._write(":FORM:ELEM VOLT,CURR", "Format: Voltage,Current")
+        self._write(":FORM:DATA ASC", "Format: ASCII")
+        self._check_errors(f"After {self.MODE_NAME} configuration")
+
+        self.emit('status', 'Pre-conditioning...')
+
+    # -------------------------------------------------------------------
+    # Hooks: what is held and what is measured
+    # -------------------------------------------------------------------
+
+    def _configure_source(self):
+        """Source the hold voltage and measure current. Sent after `*RST`,
+        before the sense mode."""
+        self._write(":SOUR:FUNC VOLT", "Source function")
+        self._write(":SOUR:VOLT:MODE FIX", "Fixed voltage mode")
+        self._write(f":SOUR:VOLT {float(self.hold_voltage)}", "Hold voltage")
+        self._write(":SENS:FUNC 'CURR'", "Measure current")
+
+    def _configure_measurement(self):
+        """Compliance, integration time and range of the measured quantity.
+        Sent after the sense mode, before the output format."""
         self._write(f":SENS:CURR:PROT {self.compliance_current}", "Compliance")
         self._write(f":SENS:CURR:NPLC {float(self.nplc):.3f}", "NPLC")
         self._write(":SENS:CURR:RANG:AUTO ON", "Auto range")
-        self._write(":FORM:ELEM VOLT,CURR", "Format: Voltage,Current")
-        self._write(":FORM:DATA ASC", "Format: ASCII")
-        self._check_errors("After SPO configuration")
 
-        self.emit('status', 'Pre-conditioning...')
+    def _describe_hold(self) -> str:
+        """The setpoint, for the start-of-run log line."""
+        return f"hold={float(self.hold_voltage)} V"
+
+    def _report_parameters(self, channel: int) -> dict:
+        """The `[[ EXPERIMENTAL PARAMETERS ]]` block: name -> (value, unit)."""
+        return {
+            "Hold Voltage": (float(self.hold_voltage), "V"),
+            "Hold Duration": (float(self.hold_duration), "s"),
+            "Sampling Interval": (float(self.sampling_interval), "s"),
+            "Pre-conditioning Time": (float(self.preconditioning_time), "s"),
+            "Channel": (channel, ""),
+            "Device Area": (float(self.device_area), "cm2"),
+            "User Name": (self.username or self.user_name or "", ""),
+        }
+
+    def _log_sample(self, channel, elapsed, voltage, current, power):
+        """Send one sample to the live view and append it to the journal."""
+        self.emit('results', {
+            "Channel": channel,
+            "Time (s)": round(elapsed, 3),
+            "Voltage (V)": voltage,
+            "Current (A)": current,
+            "Power (W)": power,
+        })
+        self._report.write_row(elapsed, voltage, current, power)
 
     def _measure_point(self):
         """Read one (voltage, current) sample from the instrument."""
@@ -103,7 +150,7 @@ class SpoProcedure(JVProcedure):
             current = -0.015 * (1.0 + noise)
             return float(self.hold_voltage), current
 
-        response = self._query(":READ?", "SPO measurement")
+        response = self._query(":READ?", f"{self.MODE_NAME} measurement")
         values = [v.strip() for v in response.split(',') if v.strip()]
         voltage = float(values[0])
         current = float(values[1])
@@ -113,7 +160,7 @@ class SpoProcedure(JVProcedure):
         """Pre-condition, then hold voltage and log current/power over time."""
         channel = int(self.active_channel)
         logger.info(
-            f"Starting SPO on Channel {channel}: hold={float(self.hold_voltage)} V, "
+            f"Starting {self.MODE_NAME} on Channel {channel}: {self._describe_hold()}, "
             f"duration={float(self.hold_duration)}s, interval={float(self.sampling_interval)}s"
         )
 
@@ -149,29 +196,21 @@ class SpoProcedure(JVProcedure):
                 previous_mode = dir_manager.mode
                 dir_manager.set_username(self.username)
                 try:
-                    dir_manager.set_mode("SPO")
+                    dir_manager.set_mode(self.MODE_NAME)
                     directory = dir_manager.get_current_directory(create=True)
                 finally:
                     # ALWAYS restore — an exception here (permissions, missing
                     # network drive) must not strand the process-wide singleton
-                    # in "SPO" mode for all subsequent JV runs.
+                    # in this mode for all subsequent JV runs.
                     dir_manager.set_mode(previous_mode)
                 timestamp = time.strftime("%Y-%m-%dT%H-%M-%S")
                 self._csv_path = os.path.join(
-                    directory, f"spo_ch{channel}_{timestamp}_raw.csv"
+                    directory,
+                    f"{self.MODE_NAME.lower()}_ch{channel}_{timestamp}_raw.csv"
                 )
 
-            parameters = {
-                "Hold Voltage": (float(self.hold_voltage), "V"),
-                "Hold Duration": (float(self.hold_duration), "s"),
-                "Sampling Interval": (float(self.sampling_interval), "s"),
-                "Pre-conditioning Time": (float(self.preconditioning_time), "s"),
-                "Channel": (channel, ""),
-                "Device Area": (float(self.device_area), "cm2"),
-                "User Name": (self.username or self.user_name or "", ""),
-            }
-            self._report = SpoReport(self._csv_path)
-            self._report.init(parameters)
+            self._report = self.REPORT_CLASS(self._csv_path)
+            self._report.init(self._report_parameters(channel))
 
             self.emit('status', 'Running')
 
@@ -190,19 +229,11 @@ class SpoProcedure(JVProcedure):
                 try:
                     voltage, current = self._measure_point()
                 except (IndexError, ValueError) as e:
-                    logger.warning(f"SPO sample read failed ({e}); retrying once.")
+                    logger.warning(f"{self.MODE_NAME} sample read failed ({e}); retrying once.")
                     time.sleep(0.2)
                     voltage, current = self._measure_point()
                 power = voltage * current
-
-                self.emit('results', {
-                    "Channel": channel,
-                    "Time (s)": round(elapsed, 3),
-                    "Voltage (V)": voltage,
-                    "Current (A)": current,
-                    "Power (W)": power,
-                })
-                self._report.write_row(elapsed, voltage, current, power)
+                self._log_sample(channel, elapsed, voltage, current, power)
 
                 progress = min(100.0, (elapsed / duration) * 100.0) if duration > 0 else 100.0
                 self.emit('progress', progress)
@@ -220,10 +251,10 @@ class SpoProcedure(JVProcedure):
 
             self.emit('progress', 100.0)
             self.emit('status', 'Complete' if not self.should_stop() else 'Aborted')
-            logger.info(f"SPO finished for Channel {channel}: {self._csv_path}")
+            logger.info(f"{self.MODE_NAME} finished for Channel {channel}: {self._csv_path}")
 
         except Exception as e:
-            logger.error(f"SPO execution failed: {e}")
+            logger.error(f"{self.MODE_NAME} execution failed: {e}")
             self._safety_abort()
             raise
         finally:

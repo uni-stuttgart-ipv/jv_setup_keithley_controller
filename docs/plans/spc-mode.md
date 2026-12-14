@@ -1,6 +1,6 @@
 # Spec — SPC (constant-current hold) and the Advanced mode drop-down
 
-Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down) and 3 (unrounded Impp) are built.
+Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down), 3 (unrounded Impp) and 4 (SPO procedure/report hooks) are built.
 
 Two changes, done in this order:
 
@@ -142,9 +142,12 @@ Standalone only. A combined "JV + SPC" run can come later.
 - **SPO hooks**: add small hook methods to SPO ("configure source", "take a
   sample") as a pure refactor, with every SPO test passing unchanged. SPC is
   then built from subclasses that override only those hooks: `SpcProcedure`
-  (`SpoProcedure`), `SpcWorker`, `SpcReport` (`SpoReport`) and `SpcWidget`
-  (`SpoWidget`). The loop, timing, pre-conditioning, journaling, abort and
-  report writing are reused as they are.
+  (`SpoProcedure`), `SpcReport` (`SpoReport`) and `SpcWidget` (`SpoWidget`).
+  The loop, timing, pre-conditioning, journaling, abort and report writing
+  are reused as they are. `SpoWorker` is already generic (Quick JV runs on
+  it), so SPC uses it directly instead of a `SpcWorker`. Widget hooks are
+  extracted at the start of step 6, as their own pure-refactor commit, once
+  the SPC widget shows which ones it needs.
 - **Quick JV card** (`gui/widgets/vmpp_card.py`): add a "current" variant with
   A / mA / µA units, Impp auto-fill and a "Hold Current" title. The default
   stays voltage, so SPO and MPP are unchanged; the existing characterisation
