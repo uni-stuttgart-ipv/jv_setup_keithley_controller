@@ -351,3 +351,102 @@ class TestFourProbeGeometry:
         rho_t = self.RSH * self.AREA / self.T_CM
         assert m["Rho_shunt"] == approx(rho_t, rel=0.02)   # unaffected
         assert m["Rsq"] == approx(rho_t / self.T_CM * 2.0, rel=0.02)
+
+
+# ----------------------------------------------------------------------------
+# Impp: the current SPC holds (docs/plans/spc-mode.md, step 3)
+# ----------------------------------------------------------------------------
+
+class TestImpp:
+    """`Impp` is the current at the MPP, in amperes, UNROUNDED.
+
+    SPC holds a cell at this current. The only other route to it is
+    Jmpp x area, and Jmpp leaves the analysis rounded to 0.001 mA/cm2. On a
+    low-current cell that rounding alone is a percent-level error in the held
+    current. Impp is a magnitude like every metric except Vmpp; the direction
+    of the held current comes from the n-i-p / p-i-n toggle, not from here.
+    """
+    IPH, I0, N = 0.020, 1e-12, 1.5        # 20 mA perovskite-like cell
+    AREA = 0.16
+
+    # Wide-bandgap (~3 eV) cell at microamps: Voc 2.63 V, Vmpp 2.485 V.
+    WB_IPH, WB_I0, WB_N, WB_RSH, WB_AREA = 1.6e-6, 1e-40, 1.3, 5e7, 0.089
+
+    def _nip(self):
+        v = np.linspace(-0.05, 1.0, 211)                    # 5 mV steps
+        return v, diode_current(v, self.IPH, self.I0, self.N)
+
+    def test_impp_is_the_mpp_current_of_the_reported_triple(self):
+        """Impp x |Vmpp| = Pmpp: the held current is the operating point the
+        analysis reported, not a second estimate of it.
+
+        Tolerance 2e-4 relative: Vmpp is reported to 0.01 mV (1.3e-5 of
+        796 mV) and Pmpp to 0.001 mW (7e-5 of ~15 mW); Impp itself is not
+        rounded, so nothing else separates the two sides.
+        """
+        v, i = self._nip()
+        m = compute_jv_metrics(v, i, area_cm2=self.AREA,
+                               incident_power_mw_per_cm2=100.0)
+
+        assert m["Impp"] > 0, "Impp is a magnitude"
+        assert m["Impp"] * abs(m["Vmpp"]) == approx(m["Pmpp"], rel=2e-4)
+
+    def test_impp_matches_the_model_on_a_microamp_cell(self):
+        """Ground truth from the diode model: Impp_true = |I(Vmpp_true)| =
+        1.5304 uA (Vmpp_true = 2.4847 V).
+
+        Tolerance 0.5 %: the model's I(V) changes by at most 0.47 % over
+        +/-10 mV around Vmpp_true, so this allows the MPP fit one full sweep
+        step of error. Jmpp x area cannot meet it: Jmpp = 0.017195 mA/cm2 is
+        reported as 0.017, already 1.14 % off before any measurement error.
+        """
+        v = np.linspace(-0.2, 2.7, 291)                     # 10 mV steps, past Voc
+        i = diode_current(v, self.WB_IPH, self.WB_I0, self.WB_N, self.WB_RSH)
+        voc = brentq(lambda x: diode_current(x, self.WB_IPH, self.WB_I0,
+                                             self.WB_N, self.WB_RSH), 0.05, 4.0)
+        vmpp_t, _ = true_mpp(self.WB_IPH, self.WB_I0, self.WB_N,
+                             self.WB_RSH, vmax=voc)
+        impp_t = abs(diode_current(vmpp_t, self.WB_IPH, self.WB_I0,
+                                   self.WB_N, self.WB_RSH))
+
+        m = compute_jv_metrics(v, i, area_cm2=self.WB_AREA,
+                               incident_power_mw_per_cm2=100.0,
+                               contact_threshold_a=1e-7)
+
+        assert m["Impp"] == approx(impp_t, rel=0.005), (
+            f"Impp {m['Impp']:.6e} A vs model {impp_t:.6e} A")
+
+    def test_impp_is_the_same_magnitude_for_p_i_n(self):
+        """A p-i-n cell is the n-i-p curve mirrored through the origin
+        (V -> -V, I -> -I, generating in Q2). Same cell, same current: Impp
+        must not change, and must stay positive while Vmpp turns negative."""
+        v, i = self._nip()
+        nip = compute_jv_metrics(v, i, area_cm2=self.AREA,
+                                 incident_power_mw_per_cm2=100.0,
+                                 architecture="n-i-p")
+        pin = compute_jv_metrics(-v, -i, area_cm2=self.AREA,
+                                 incident_power_mw_per_cm2=100.0,
+                                 architecture="p-i-n")
+
+        assert pin["Vmpp"] < 0 < nip["Vmpp"]
+        assert pin["Impp"] > 0
+        assert pin["Impp"] == approx(nip["Impp"], rel=1e-9)
+
+    def test_impp_is_blanked_with_the_performance_metrics(self):
+        """A failed contact suppresses the metrics that claim the cell
+        generated power. A held current derived from a noise-floor MPP is
+        the same fabrication as its Vmpp, so it must be NaN too."""
+        v, i = self._nip()
+        m = compute_jv_metrics(v, i, area_cm2=self.AREA,
+                               incident_power_mw_per_cm2=100.0,
+                               contact_threshold_a=1.0)   # far above Isc
+
+        assert np.isnan(m["Vmpp"])
+        assert np.isnan(m["Impp"])
+
+    def test_impp_is_not_written_to_reports(self):
+        """Reports write exactly ANALYSIS_LABELS_UNITS. Adding Impp there
+        would change every J-V report's summary block; that is a separate
+        decision, not part of this change."""
+        from solarjv_analyzer.analysis.analysis import ANALYSIS_LABELS_UNITS
+        assert "Impp" not in [label for label, _ in ANALYSIS_LABELS_UNITS]

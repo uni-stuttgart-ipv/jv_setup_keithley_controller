@@ -48,7 +48,7 @@ def _quadrant_label(v_pmax, architecture, polarity_ok) -> str:
     return quadrant
 
 
-PERFORMANCE_METRICS = ("EFF", "FF", "Vmpp", "Jmpp", "Pmpp")
+PERFORMANCE_METRICS = ("EFF", "FF", "Vmpp", "Jmpp", "Pmpp", "Impp")
 """Metrics that assert the cell generated power.
 
 Suppressed when the contact-threshold gate fires; everything else in the
@@ -394,6 +394,12 @@ def compute_jv_metrics(
         "Vmpp": round(v_pmax * 1e3, 2), # Signed: negative for Q2 (p-i-n), positive for Q4 (n-i-p) — SPO hold polarity depends on this
         "Jmpp": round(jmax_mAcm2, 3),
         "Pmpp": round(abs(p_max_w) * 1e3, 3),  # Report Pmpp in mW
+        # The current at the MPP in AMPERES, unrounded: what SPC holds the
+        # cell at. Jmpp x area is no substitute -- Jmpp is rounded to
+        # 0.001 mA/cm2, ~1 % of a microamp cell's current. A magnitude like
+        # Jmpp; the held direction comes from the n-i-p / p-i-n toggle. Not
+        # in ANALYSIS_LABELS_UNITS, so reports do not carry it.
+        "Impp": abs(i_pmax),
         # Milliamps, like Jsc (mA/cm2) and Pmpp (mW): a 59.6 mA cell read
         # as 0.0596 beside them. 3 decimals here is the same 1 microamp
         # resolution the old 6 decimals in amperes gave.
@@ -413,7 +419,7 @@ def compute_jv_metrics(
     # measurement. The split is by what a metric asserts, not by whether it
     # can be computed:
     #
-    #   EFF, FF, Vmpp, Jmpp, Pmpp say the device generated power. Derived
+    #   EFF, FF, Vmpp, Jmpp, Pmpp, Impp say the device generated power. Derived
     #   from a noise floor they are fabrications -- an empty sample holder
     #   yields a confident Vmpp of -190 mV -- so these stay suppressed.
     #

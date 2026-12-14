@@ -54,14 +54,21 @@ Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo -
   steps reaches into the diode knee (a 2000 Ω shunt was reported as 31 Ω).
 - **Contact gate** (`contact_threshold_a`, default 100 nA in `JVProcedure`
   and the Analysis tab — keep the two equal; a test checks it). Below it,
-  suppress only what *claims power generation*: EFF, FF, Vmpp, Jmpp, Pmpp
-  (`PERFORMANCE_METRICS`). Isc, Jsc, Rsh, Rho_shunt, Rsq are always kept —
+  suppress only what *claims power generation*: EFF, FF, Vmpp, Jmpp, Pmpp,
+  Impp (`PERFORMANCE_METRICS`). Isc, Jsc, Rsh, Rho_shunt, Rsq are always kept —
   Rsh is the number that separates a shunted cell from an empty holder, and a
   dark J-V is taken to read it. Voc and Rs are kept too unless |Isc| is at the
   noise floor (`noise_current_a`): with no photocurrent a zero crossing is
   noise (an empty holder gave Voc = 106 mV), so Voc is NaN and Rs — the slope
   *at* Voc — is ∞ rather than the shunt read again at V = 0. Do not move the
   default back up toward mA: it gated every 3 eV cell (1.6–2.9 µA).
+- **Impp** (A) is the current at the MPP, **unrounded**, from the same point
+  as Vmpp and Pmpp (`Impp x |Vmpp| = Pmpp`). It is what SPC holds the cell
+  at. Do not substitute `Jmpp x area`: Jmpp is rounded to 0.001 mA/cm2, about
+  1 % of a microamp cell's current. A magnitude: the held direction comes from
+  the n-i-p / p-i-n toggle. Internal only, not in `ANALYSIS_LABELS_UNITS`, so
+  reports do not carry it. Tests: `TestImpp` in
+  `tests/analysis/test_scientific_correctness.py`.
 - `flip_current` defaults to `False`; the function is quadrant-agnostic (Q2 or
   Q4 data both work).
 - Output keys are `Rsh`/`Rs` — not the legacy `Rsc`/`Roc`.

@@ -1,6 +1,6 @@
 # Spec — SPC (constant-current hold) and the Advanced mode drop-down
 
-Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard) and 2 (drop-down) are built.
+Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down) and 3 (unrounded Impp) are built.
 
 Two changes, done in this order:
 
@@ -130,10 +130,15 @@ Standalone only. A combined "JV + SPC" run can come later.
 
 ## Reuse
 
-- **Signed Impp**: `compute_jv_metrics` already computes the signed current
-  at the MPP (`i_pmax`) but never outputs it; `Jmpp` is a magnitude. Add a
-  signed `Impp` (A), test-first under the `physics-change` workflow, for both
-  n-i-p and p-i-n. It is **not** added to J-V reports in this change.
+- **Unrounded Impp** (decided 2026-12-14): `compute_jv_metrics` already
+  computes the current at the MPP (`i_pmax`) but never outputs it. `Jmpp` is
+  rounded to 0.001 mA/cm2, so Jmpp x area would be off by up to ~3 % on a
+  low-current cell (a 3 eV cell at ~0.015 mA/cm2). Add `Impp`: the
+  **unrounded magnitude in amperes**, from the same MPP as Vmpp and Pmpp,
+  test-first under the `physics-change` workflow, for n-i-p and p-i-n. It is a
+  magnitude like every metric except Vmpp: the held current's direction comes
+  from the n-i-p / p-i-n toggle (B1), not from the analysis. It is **not**
+  added to J-V reports in this change.
 - **SPO hooks**: add small hook methods to SPO ("configure source", "take a
   sample") as a pure refactor, with every SPO test passing unchanged. SPC is
   then built from subclasses that override only those hooks: `SpcProcedure`
@@ -153,7 +158,7 @@ Each step is its own commit with its own tests.
 
 1. **Fix:** refuse view switching during any run.
 2. **UI:** the drop-down (Part A). No behaviour change.
-3. **Analysis:** signed `Impp` (test-first).
+3. **Analysis:** unrounded `Impp` magnitude in A (test-first).
 4. **Refactor:** SPO hook methods (SPO tests unchanged).
 5. **Card:** the current variant of the Quick JV card.
 6. **Feature:** SPC (Part B): package, drop-down entry, folder, loader
