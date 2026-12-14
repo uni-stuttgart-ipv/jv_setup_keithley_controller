@@ -843,7 +843,9 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # area, so Advanced→SPO has a log page too — it previously had none,
         # because this widget replaces the whole JV display when it is shown.
         (self.spo_display, self.spo_log_panel, self.spo_graph_tab_bar,
-         self.spo_graph_stack) = self._wrap_in_plot_log(self.spo_widget)
+         self.spo_graph_stack) = self._wrap_in_plot_log(
+            # A placeholder (spo/ not installed) has no plot, so no button.
+            self.spo_widget, getattr(self.spo_widget, "plot_widget", None), "SPO")
         self.spo_display.hide()
         legacy_layout.addWidget(self.spo_display)
 
@@ -852,7 +854,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # it is showing, so without its own page an operator in MPP mode had
         # nowhere to read a warning the run had just logged.
         (self.mpp_display, self.mpp_log_panel, self.mpp_graph_tab_bar,
-         self.mpp_graph_stack) = self._wrap_in_plot_log(self.mpp_widget)
+         self.mpp_graph_stack) = self._wrap_in_plot_log(
+            self.mpp_widget, getattr(self.mpp_widget, "plot_widget", None), "MPP")
         self.mpp_display.hide()
         # Parented here, beside the SPO view. Built without this it was an
         # orphan top-level widget: MPP mode would have shown nothing, and
@@ -1047,11 +1050,13 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                                      "spc_log_panel"))
                 if panel is not None]
 
-    def _wrap_in_plot_log(self, graph):
+    def _wrap_in_plot_log(self, graph, plot=None, folder=None):
         """`graph` and a log page of its own behind a Plot|Log switch.
 
-        For the SPO and MPP views, which replace the whole J-V display while
-        they are shown and so would otherwise have nowhere to read the log.
+        For the SPO, MPP and SPC views, which replace the whole J-V display
+        while they are shown and so would otherwise have nowhere to read the
+        log. Given `plot`, it also adds the J-V view's "Save Plot as PNG"
+        button (as `display.save_plot_button`), saving into `folder`.
         Returns (display, log_panel, tab_bar, stack).
         """
         display = QtWidgets.QWidget()
@@ -1060,8 +1065,17 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         log_panel = LogPanel()
         stack = QtWidgets.QStackedWidget()
 
+        save = None
+        if plot is not None:
+            save = QtWidgets.QPushButton("Save Plot as PNG")
+            save.setObjectName("SavePlotButton")      # styled as the J-V one
+            save.clicked.connect(lambda: self._save_plot_png(plot, folder))
+        display.save_plot_button = save
+
         def show_page(index):
             stack.setCurrentIndex(index)
+            if save is not None:
+                save.setVisible(index == 0)   # nothing to save on the log
             if index == 1:
                 log_panel.mark_seen()
 
@@ -1070,6 +1084,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         stack.addWidget(graph)        # page 0
         stack.addWidget(log_panel)    # page 1
         layout.addWidget(stack, stretch=1)
+        if save is not None:
+            layout.addWidget(save)
         return display, log_panel, tab_bar, stack
 
     def _on_jv_graph_tab_changed(self, index: int):

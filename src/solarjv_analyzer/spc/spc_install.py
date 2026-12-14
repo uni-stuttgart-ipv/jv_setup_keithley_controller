@@ -26,7 +26,8 @@ def install(window) -> SpcRunner:
 
     widget = SpcWidget(window, tab)
     (display, window.spc_log_panel, window.spc_graph_tab_bar,
-     window.spc_graph_stack) = window._wrap_in_plot_log(widget)
+     window.spc_graph_stack) = window._wrap_in_plot_log(
+        widget, widget.voltage_plot, FOLDER)
     # Beside the SPO and MPP views, in the display they replace.
     window.spo_display.parentWidget().layout().addWidget(display)
 
