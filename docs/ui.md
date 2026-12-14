@@ -181,6 +181,12 @@ frame, so its data area is narrower by that axis (about 57 px). That is
 intended: padding the JV plot to match leaves a blank strip beside it, which
 was tried and looks worse. `tools/render_preview.py` adds the axis back
 before comparing widths.
+The MPP heading's six readouts live in a `TitledReadouts`
+(`gui/widgets/readout_strip.py`). They fold into aligned columns rather than
+clip: one line on a 1920 px screen, two or three beside the title, and under
+the title in a narrow window. Whenever the heading grows, the J-V heading
+grows with it, so the plots keep the same height. Don't go back to labels
+that shrink to zero width: Qt clips them mid-word.
 `_set_plot_widget_chrome_visible(False)` hides the pymeasure `PlotWidget`'s
 internal chrome (axis selectors, coordinates label, margins) in the combined
 view and restores it for Advanced; both plots get `theme.style_plot()` (fixed

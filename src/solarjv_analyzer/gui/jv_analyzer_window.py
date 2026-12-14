@@ -32,6 +32,7 @@ from .widgets.analysis_settings_tab import AnalysisSettingsTab
 from .widgets.file_panel import FilePanel
 from .widgets.analysis_panel import AnalysisPanel
 from .widgets.combined_tab import CombinedTab
+from .widgets.readout_strip import TitledReadouts
 from .app_controller import AppController
 from .style import BASE_STYLESHEET
 from .theme import MPP_POWER_COLOR, MPP_VOLTAGE_COLOR, SecondYAxis
@@ -149,24 +150,6 @@ class TightTabWidget(QtWidgets.QTabWidget):
         # internal stack otherwise reports the tallest tab's height, which
         # would leave dead space below shorter tabs (e.g. SPO Parameters).
         return False
-
-
-class ShrinkableLabel(QtWidgets.QLabel):
-    """QLabel whose *minimum* width is zero.
-
-    A QLabel without word wrap reports its full text width as its
-    ``minimumSizeHint()``, so a row of labels can inflate a panel's minimum
-    width and unbalance a splitter (the combined-view SPO heading chips
-    otherwise push the horizontal splitter ~34px off 50/50, making the two
-    graph canvases uneven). Keep the natural ``sizeHint()`` — so the text
-    renders in full when there is room — but report a zero-width minimum so
-    the label may shrink (and clip) when space is tight. Pair with a
-    horizontal ``QSizePolicy.Maximum`` so the preferred width stays bounded
-    by the text.
-    """
-
-    def minimumSizeHint(self):
-        return QtCore.QSize(0, super().minimumSizeHint().height())
 
 
 class _HardwareCheckThread(QtCore.QThread):
@@ -1146,7 +1129,9 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         jv_heading_row.setFixedHeight(HEADING_H)
         jv_heading_layout = QtWidgets.QHBoxLayout(jv_heading_row)
         jv_heading_layout.setContentsMargins(0, 0, 0, 0)
-        jv_heading_layout.addWidget(_heading("JV I‑V Curve"))
+        jv_title = _heading("JV I‑V Curve")
+        jv_title.setFixedHeight(HEADING_H)
+        jv_heading_layout.addWidget(jv_title, 0, QtCore.Qt.AlignTop)
         jv_heading_layout.addStretch()
         self._combined_jv_layout.addWidget(jv_heading_row)
         # plot_widget is inserted at index 1 by _on_mode_button_click()
@@ -1163,16 +1148,10 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         mpp_layout.setContentsMargins(6, 8, 12, 8)
         mpp_layout.setSpacing(4)
 
-        mpp_heading_row = QtWidgets.QWidget()
+        mpp_heading_row = TitledReadouts(_heading("MPP Power vs Time"), HEADING_H)
         mpp_heading_row.setFixedHeight(HEADING_H)
-        mpp_heading_layout = QtWidgets.QHBoxLayout(mpp_heading_row)
-        mpp_heading_layout.setContentsMargins(0, 0, 0, 0)
-        mpp_heading_layout.setSpacing(10)
-        mpp_heading_layout.addWidget(_heading("MPP Power vs Time"))
-        mpp_heading_layout.addStretch()
 
-        # Live metrics as compact chips inside the heading row (keeps both
-        # panels' vertical structure identical).
+        # Live readouts beside the title.
         #
         # Channel and Start come first: they say what this MPP phase is doing
         # — which channel the JV phase picked as best, and the Vmpp it seeded
@@ -1183,43 +1162,30 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         #
         # Tracked is the one readout SPO had no use for: watching it pull
         # away from Start is how you tell a working tracker from a stuck one.
-        self.combined_mpp_channel = ShrinkableLabel("—")
-        self.combined_mpp_start = ShrinkableLabel("— mV")
-        self.combined_mpp_tracked = ShrinkableLabel("— mV")
-        self.combined_mpp_power = ShrinkableLabel("— mW")
-        self.combined_mpp_drift = ShrinkableLabel("— %")
-        self.combined_mpp_elapsed = ShrinkableLabel("— s")
+        #
+        # Beside the title they fit on one line only in a ~1900 px window, so
+        # ReadoutStrip folds them into aligned columns rather
+        # than clipping them mid-word. When it folds, BOTH headings grow by
+        # the same amount, so the two plots below keep the same height. In a
+        # narrow window the readouts move under the title instead.
+        self.combined_mpp_readouts = mpp_heading_row.strip
+        self.combined_mpp_channel = QtWidgets.QLabel("—")
+        self.combined_mpp_start = QtWidgets.QLabel("— mV")
+        self.combined_mpp_tracked = QtWidgets.QLabel("— mV")
+        self.combined_mpp_power = QtWidgets.QLabel("— mW")
+        self.combined_mpp_drift = QtWidgets.QLabel("— %")
+        self.combined_mpp_elapsed = QtWidgets.QLabel("— s")
         for caption, lbl in (("Channel", self.combined_mpp_channel),
                              ("Start", self.combined_mpp_start),
                              ("Tracked", self.combined_mpp_tracked),
                              ("Power", self.combined_mpp_power),
                              ("Drift", self.combined_mpp_drift),
                              ("Elapsed", self.combined_mpp_elapsed)):
-            cap = ShrinkableLabel(f"{caption}:")
-            cap.setStyleSheet(
-                "font-size: 11px; color: #71787b; background: transparent;"
-            )
-            lbl.setStyleSheet(
-                "font-size: 11px; font-weight: 600; color: #41484b;"
-                " background: transparent;"
-            )
-            # The chips must not dictate the panel's minimum width. A plain
-            # QLabel reports its full text width as minimumSizeHint(), which
-            # inflates the panel's minimum and pushes the splitter off 50/50.
-            # ShrinkableLabel (above) reports a zero-width minimum, and the
-            # horizontal "Maximum" policy caps the preferred width at the text
-            # width — so the chips render in full when there is room and
-            # shrink gracefully (rather than clipping) when the splitter needs
-            # the space. Six chips rather than SPO's five makes this matter
-            # more, not less. ("Ignored" is NOT usable: its sizeHint becomes
-            # zero, so the trailing addStretch() collapses the chips to zero
-            # width and hides the text entirely.)
-            for chip in (cap, lbl):
-                chip.setSizePolicy(
-                    QtWidgets.QSizePolicy.Maximum, QtWidgets.QSizePolicy.Preferred
-                )
-            mpp_heading_layout.addWidget(cap)
-            mpp_heading_layout.addWidget(lbl)
+            mpp_heading_row.add(caption, lbl)
+        def _match_headings(height):
+            jv_heading_row.setFixedHeight(height)
+            mpp_heading_row.setFixedHeight(height)
+        mpp_heading_row.heightChanged.connect(_match_headings)
         mpp_layout.addWidget(mpp_heading_row)
 
         self.combined_mpp_plot = pg.PlotWidget()

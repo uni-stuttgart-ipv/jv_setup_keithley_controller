@@ -523,3 +523,45 @@ def test_an_mpp_report_still_opens(window, tmp_path):
     assert voltages == [0.80, 0.81]
     assert powers == [1.52, 1.539]          # generated power, positive
     assert window.load_mpp_report_into_combined(str(mpp)) is True
+
+
+# --- the MPP heading readouts are never cut off ------------------------------
+
+_WIDE_VALUES = ("Ch 3", "-812 mV", "-805 mV", "12.34 mW", "-1.23 %", "1234.5 s")
+
+
+@pytest.mark.parametrize("width", [1000, 1280, 1440, 1920])
+def test_mpp_readouts_are_whole_at_every_window_width(window, app, width):
+    """Six readouts need ~760 px on one line, more than the panel has on most
+    screens. They used to shrink to zero and be clipped mid-word ("Chann",
+    "Sta", "Tracke"). Now they fold into columns: every caption and value is
+    drawn at its full width and inside the heading."""
+    labels = (window.combined_mpp_channel, window.combined_mpp_start,
+              window.combined_mpp_tracked, window.combined_mpp_power,
+              window.combined_mpp_drift, window.combined_mpp_elapsed)
+    for label, text in zip(labels, _WIDE_VALUES):
+        label.setText(text)
+    window.resize(width, 900)
+    window.show()
+    app.processEvents()
+    strip = window.combined_mpp_readouts
+    heading = strip.parentWidget()
+    for readout in strip._readouts:
+        assert readout.width() >= readout.sizeHint().width(), readout.value.text()
+        for label in (readout.caption, readout.value):
+            assert label.width() >= label.sizeHint().width(), label.text()
+        corner = readout.mapTo(heading, readout.rect().bottomRight())
+        assert heading.rect().contains(corner), readout.value.text()
+
+
+@pytest.mark.parametrize("width", [1000, 1440])
+def test_folded_readouts_keep_both_plots_the_same_height(window, app, width):
+    """When the readouts take extra lines, the J-V heading grows with the MPP
+    one, so the two plots below stay pixel-matched in height."""
+    window.resize(width, 900)
+    window.show()
+    app.processEvents()
+    assert window.combined_mpp_readouts.lines() > 1
+    jv = window.plot_widget.plot.getViewBox().sceneBoundingRect()
+    mpp = window.combined_mpp_plot.getPlotItem().getViewBox().sceneBoundingRect()
+    assert abs(jv.height() - mpp.height()) <= 1
