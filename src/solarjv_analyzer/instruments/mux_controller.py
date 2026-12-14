@@ -58,6 +58,25 @@ class MuxController:
         command = f"AA010{pixel}000100BB"
         self._send_hex(command)
 
+    def open_all(self, channels=range(1, 7)) -> list:
+        """Switch every relay OFF. Returns the channels that failed.
+
+        Used before the MUX is released for a bypass, so no pixel is left
+        wired in parallel with a cell clipped straight onto the Keithley.
+        Best effort: one failed write does not stop the others being tried
+        (after a write failure the port is closed, so the rest fail fast).
+        Each command waits 0.5 s, so six take about 3 s - never call this on
+        the GUI thread.
+        """
+        failed = []
+        for channel in channels:
+            try:
+                self.deselect_channel(channel)
+            except Exception as exc:                  # noqa: BLE001
+                logger.error("Could not switch MUX channel %s off: %s", channel, exc)
+                failed.append(channel)
+        return failed
+
     def _send_hex(self, hex_string: str):
         """
         Converts the hex string to bytes and writes it to the serial port.

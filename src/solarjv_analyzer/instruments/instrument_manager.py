@@ -12,9 +12,21 @@ main window. Copying an instrument *object* from one manager into another
 used to leave two owners for one VISA session — whichever disconnected
 first invalidated the handle the other was still holding, and the survivor
 had no way to notice (see ``visa_session_open`` below).
+
+MUX bypass
+----------
+A tandem (or any single cell) can be wired straight to the Keithley with no
+MUX. ``set_mux_bypass(True)`` makes the manager the one place that knows:
+``mux`` reads ``None`` from that moment, ``connect_mux()`` does nothing, and
+``release_mux_for_bypass()`` (run off the GUI thread) switches every relay
+off and closes the port. Every run type already reads ``manager.mux`` and
+calls ``connect_mux()``, so none of them needs its own bypass check - and a
+run started while the relays are still being released cannot pick the MUX
+up either. The flag is never saved: logout clears it.
 """
 
 import logging
+import threading
 
 from .mux_controller import MuxController
 
@@ -80,8 +92,73 @@ class InstrumentManager:
     """
 
     def __init__(self):
-        self.mux = None
+        self._mux = None
+        self._mux_bypassed = False
+        # Held while the MUX is being connected or released, so a connect and
+        # a bypass release on different threads cannot interleave.
+        self._mux_lock = threading.RLock()
         self.keithley = None
+
+    # ------------------------------------------------------------------
+    # MUX bypass
+    # ------------------------------------------------------------------
+    @property
+    def mux(self):
+        """The MUX to switch channels with - ``None`` while bypassed.
+
+        A MUX still held during the bypass (its relays being released) is
+        hidden, so no run, procedure ``startup()`` or status check can use it.
+        """
+        return None if self._mux_bypassed else self._mux
+
+    @mux.setter
+    def mux(self, value):
+        self._mux = value
+
+    @property
+    def mux_bypassed(self) -> bool:
+        """True while the cell is wired straight to the Keithley."""
+        return self._mux_bypassed
+
+    def set_mux_bypass(self, on: bool) -> None:
+        """Turn the bypass on or off. No I/O, so safe on the GUI thread.
+
+        Turning it on hides the MUX at once; call ``release_mux_for_bypass()``
+        on a worker thread afterwards to switch the relays off and close the
+        port. Turning it off lets the next run connect the MUX as usual.
+        """
+        self._mux_bypassed = bool(on)
+
+    def release_mux_for_bypass(self) -> list:
+        """Switch every MUX relay off, then close the port. Worker thread only.
+
+        Returns the channels whose relay could not be switched off (empty when
+        all went off, or when there was no MUX). Does nothing if the bypass was
+        turned off again before this ran.
+        """
+        with self._mux_lock:
+            mux = self._mux
+            if not self._mux_bypassed or mux is None:
+                return []
+            failed = []
+            if self._port_open(mux):
+                failed = mux.open_all()
+            try:
+                mux.close()
+            except Exception as e:                     # noqa: BLE001
+                log.error(f"Error closing MUX for bypass: {e}")
+            self._mux = None
+            log.info("MUX released for bypass (relays off, port closed).")
+            return failed
+
+    def effective_channels(self, channels) -> list:
+        """The channels a run should measure: just the one cell when bypassed.
+
+        Without this a J-V queue with six channels ticked would sweep the same
+        directly wired cell six times and write six reports.
+        """
+        from ..utils.channel_label import DIRECT_CHANNEL
+        return [DIRECT_CHANNEL] if self._mux_bypassed else list(channels)
 
     # ------------------------------------------------------------------
     # Liveness
@@ -96,7 +173,9 @@ class InstrumentManager:
         from .port_resolver import _visa_to_com
 
         in_use = set()
-        port = getattr(getattr(self.mux, "ser", None), "port", None)
+        # The held MUX, even while bypassed: its port is still open until the
+        # release finishes, and probing a busy port reads as "not the MUX".
+        port = getattr(getattr(self._mux, "ser", None), "port", None)
         if port:
             in_use.add(str(port).upper())
         if self.keithley is not None:
@@ -117,14 +196,22 @@ class InstrumentManager:
         """
         return visa_session_open(self.keithley)
 
-    def is_mux_alive(self) -> bool:
-        """True when a MUX is held and its serial port is still open."""
-        if self.mux is None:
-            return False
-        serial_port = getattr(self.mux, "ser", None)
+    @staticmethod
+    def _port_open(mux) -> bool:
+        """True when `mux`'s serial port is still open (doubles: always)."""
+        serial_port = getattr(mux, "ser", None)
         if serial_port is None:
             return True
         return bool(getattr(serial_port, "is_open", True))
+
+    def is_mux_alive(self) -> bool:
+        """True when a MUX is held and its serial port is still open.
+
+        False while bypassed: the MUX is not in use, whatever its port says.
+        """
+        if self.mux is None:
+            return False
+        return self._port_open(self.mux)
 
     def _drop_stale_keithley(self) -> None:
         """Forget a Keithley whose session is already closed.
@@ -139,9 +226,9 @@ class InstrumentManager:
 
     def _drop_stale_mux(self) -> None:
         """Forget a MUX whose serial port is already closed."""
-        if self.mux is not None and not self.is_mux_alive():
+        if self._mux is not None and not self._port_open(self._mux):
             log.warning("MUX handle is stale (serial port closed) - reconnecting.")
-            self.mux = None
+            self._mux = None
 
     # ------------------------------------------------------------------
     # Connect / disconnect
@@ -152,9 +239,22 @@ class InstrumentManager:
 
         Args:
             simulation: Ignored (kept for compatibility). Always uses real hardware.
+
+        Does nothing while the MUX is bypassed.
         """
+        if self._mux_bypassed:
+            return
+        with self._mux_lock:
+            self._connect_mux_locked()
+            if self._mux_bypassed:
+                # Ticked while the port was being opened (the monitor and the
+                # startup preconnect connect off the GUI thread). Relays can
+                # latch on from an earlier session, so release it in full.
+                self.release_mux_for_bypass()
+
+    def _connect_mux_locked(self):
         self._drop_stale_mux()
-        if self.mux:
+        if self._mux:
             return
         # The port is resolved at startup, not read from config.py: config.py
         # ships inside the packaged app and COM numbers change on their own.
@@ -164,8 +264,8 @@ class InstrumentManager:
         # adapter may simply have been plugged in since. Enumeration only; it
         # never opens a port, so this is safe on the GUI thread.
         refresh_if_unconfirmed(busy_ports=self._ports_in_use())
-        self.mux = MuxController(port=active_mux_port())
-        self.mux.connect()
+        self._mux = MuxController(port=active_mux_port())
+        self._mux.connect()
 
     def connect_keithley(self, simulation=False):
         """
@@ -183,13 +283,16 @@ class InstrumentManager:
         self.keithley = get_keithley(address=active_keithley_resource())
 
     def disconnect_mux(self):
-        """Disconnect the multiplexer and release the serial port."""
-        if self.mux:
+        """Disconnect the multiplexer and release the serial port.
+
+        Closes a MUX hidden by the bypass too, so quitting never leaks a port.
+        """
+        if self._mux:
             try:
-                self.mux.close()
+                self._mux.close()
             except Exception as e:
                 log.error(f"Error disconnecting MUX: {e}")
-            self.mux = None
+            self._mux = None
 
     def disconnect_keithley(self):
         """Disconnect the Keithley and release the VISA resource."""
