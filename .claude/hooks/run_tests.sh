@@ -27,6 +27,10 @@ case "$file" in
       targets="tests/procedures tests/instruments" ;;
   *src/solarjv_analyzer/spo/*)
       targets="tests/spo" ;;
+  *src/solarjv_analyzer/spc/spc_analysis.py)
+      targets="tests/spc tests/spo" ;;
+  *src/solarjv_analyzer/spc/*)
+      targets="tests/spc tests/gui/test_spc_mode.py" ;;
   *src/solarjv_analyzer/auth/*)
       targets="tests/auth tests/test_session.py" ;;
   *src/solarjv_analyzer/store/*)
@@ -63,7 +67,7 @@ if [ $status -ne 0 ]; then
   printf '%s\n' "$out" | tail -30
   echo "--- hook: $targets FAILED (exit $status) ---"
   case "$file" in
-    *src/solarjv_analyzer/gui/*|*src/solarjv_analyzer/windows/*|*spo_widget.py)
+    *src/solarjv_analyzer/gui/*|*src/solarjv_analyzer/windows/*|*spo_widget.py|*src/solarjv_analyzer/spc/spc_widget.py|*src/solarjv_analyzer/spc/spc_params.py)
       echo "hook: after fixing, also run QT_QPA_PLATFORM=offscreen python3 tools/render_preview.py" ;;
   esac
 fi
