@@ -694,3 +694,31 @@ def test_the_tabs_switch_when_nothing_runs(window, app, monkeypatch):
     app.processEvents()
     assert window.sidebar_mode_tabs.currentIndex() == ADVANCED_TAB
     assert warned == []
+
+
+@pytest.mark.parametrize("what", ["spo", "mpp", "spc", "jv"])
+def test_open_is_refused_while_a_run_is_on(window, app, monkeypatch, what):
+    """Opening a report switches to the view that shows it, which hides the
+    running mode's Abort button (same as A6), and a J-V file clears the
+    queue first. So Open waits until the run is over."""
+    if what != "jv":
+        window._show_mode(what)
+    warned, dialogs = [], []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a[1]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "exec_",
+                        lambda self: dialogs.append(self) or 0)
+    _running(window, monkeypatch, what)
+
+    window.open_experiment()
+
+    assert warned, "Open mid-run should warn"
+    assert dialogs == [], "the file dialog opened anyway"
+
+
+def test_open_shows_the_dialog_when_nothing_runs(window, monkeypatch):
+    dialogs = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, "exec_",
+                        lambda self: dialogs.append(self) or 0)
+    window.open_experiment()
+    assert len(dialogs) == 1

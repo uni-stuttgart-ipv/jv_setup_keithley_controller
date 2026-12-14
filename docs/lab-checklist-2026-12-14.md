@@ -71,7 +71,13 @@ SPC writes its hold (`hold=… A`, compliance) when it starts.
       opens in that mode's folder with the experiment name; the PNG opens.
 - [ ] The SPC report reaches the S: drive SPC folder.
 
+## 9. Nothing hides a running hold
+
+- [ ] During a hold, click **JV + MPP**, pick another mode in the drop-down,
+      and press **Open**: each is refused with a warning, and the SPC view and
+      its Abort button stay on screen.
+
 ## Avoid until fixed
 
-- Switching **JV + MPP ⇄ Advanced** during a hold (AUDIT A6): it hides the
-  hold's Abort button. Use the drop-down (it refuses) or stay put.
+- The SPC view's own **Open SPC Report…** during a hold (AUDIT A11): it
+  replaces the live curve on screen. The report on disk is not affected.

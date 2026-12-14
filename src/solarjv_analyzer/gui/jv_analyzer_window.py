@@ -2626,7 +2626,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         self.analysis_panel.clear_all()
 
     def open_experiment(self):
-        """Open saved result files."""
+        """Open saved result files.
+
+        Refused while a measurement is running: a report is shown by
+        switching to its view, which hides the running mode's Abort button
+        (as in AUDIT A6), and loading clears the J-V queue first.
+        """
+        blocked = self._run_blocking("opening files")
+        if blocked:
+            QtWidgets.QMessageBox.warning(self, *blocked)
+            return
         main_dir = self.dir_manager.dialog_start_dir()
 
         dialog = QtWidgets.QFileDialog(self, "Open Results File", main_dir)
