@@ -10,8 +10,8 @@ one doc that covers what you're about to touch, not all of them.**
 
 | Before you touch | Read |
 |---|---|
-| `analysis/`, `spo/` metric math | [`docs/metrics.md`](docs/metrics.md) + `physics-change` skill |
-| `gui/`, `windows/`, `spo/spo_widget.py`, theme | [`docs/ui.md`](docs/ui.md) |
+| `analysis/`, `spo/`, `spc/` metric math | [`docs/metrics.md`](docs/metrics.md) + `physics-change` skill |
+| `gui/`, `windows/`, `spo/spo_widget.py`, `spc/spc_widget.py`, theme | [`docs/ui.md`](docs/ui.md) |
 | `store/` (S-drive publishing) | [`docs/plans/s-drive-publishing.md`](docs/plans/s-drive-publishing.md) — §4b has the measured share behaviour |
 | COM ports / instrument addresses | `instruments/port_resolver.py` — resolved at startup, **not** from `config.py`; spec in [`docs/plans/hardware-status-and-ports.md`](docs/plans/hardware-status-and-ports.md) |
 | structure, a subsystem you don't know, "where does X live" | [`docs/architecture.md`](docs/architecture.md) |
@@ -35,7 +35,8 @@ silent when it passes.
 
 | Changed | Run |
 |---|---|
-| `analysis/`, `spo/*analysis*` | `pytest tests/analysis tests/spo -q` — **and write the failing test first** ([`docs/metrics.md`](docs/metrics.md)) |
+| `analysis/`, `spo/*analysis*`, `spc/spc_analysis.py` | `pytest tests/analysis tests/spo tests/spc -q` — **and write the failing test first** ([`docs/metrics.md`](docs/metrics.md)) |
+| rest of `spc/` | `pytest tests/spc tests/gui/test_spc_mode.py -q` (+ `render_preview.py` for its tab or view) |
 | `gui/`, `windows/`, `spo/spo_widget.py`, `theme/` | `pytest tests/gui -q` **and** `tools/render_preview.py` (must print PASS) |
 | `procedures/`, `instruments/` | `pytest tests/procedures tests/instruments -q` |
 | `store/` | `pytest tests/store -q` |
@@ -73,7 +74,10 @@ handle. Test readiness with `is_keithley_alive()` / `is_mux_alive()`, **never**
 `connect_*()` raise on failure; always `disconnect_*()` after use.
 
 **Vmpp is signed** (negative for p-i-n). SPO holds at that value directly —
-`abs()` reintroduces a wrong-polarity-hold bug. **SPO power is `P_gen = −(V·I)`**,
+`abs()` reintroduces a wrong-polarity-hold bug. **SPC's hold current gets its
+sign from the n-i-p/p-i-n toggle** (n-i-p negative): the card holds the size,
+`VmppCard.current()` signs it, and `SpcProcedure` sends it as given — never
+`abs()` it on the way to `:SOUR:CURR`. **SPO power is `P_gen = −(V·I)`**,
 so degradation reads as negative drift. Voc/Isc are `NaN` when the sweep has no
 zero crossing — never extrapolate one.
 

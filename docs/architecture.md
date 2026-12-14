@@ -8,7 +8,7 @@ a part of the app you haven't touched before. For day-to-day rules see
 
 | Property | Value |
 |----------|-------|
-| Domain | Automated J‑V sweep characterization & SPO (Set‑Point Operation) degradation testing of solar cells |
+| Domain | Automated J‑V sweep characterization, MPP tracking, SPO (Set‑Point Operation) and SPC (constant-current hold) degradation testing of solar cells |
 | Hardware | Keithley 2400 SourceMeter + 6-channel multiplexer (hex protocol over serial) |
 | UI | PyQt5 + pyqtgraph |
 | Instrument control | PyVISA (Keithley), PySerial (MUX) |
@@ -57,7 +57,7 @@ from outside to mean "also save a copy here"; every such reach-in is guarded and
 degrades to "feature off" rather than raising.
 
 **Singleton `DirectoryManager`** (`utils/directory_manager.py`): process-wide,
-owns every output path as `Base/Username/Date/{Calibration|Main|SPO}/`. All
+owns every output path as `Base/Username/Date/{Calibration|JV|MPP|SPO|SPC}/`. All
 paths flow through it — never hardcode. The SPO module temporarily switches its
 mode to `"SPO"` and restores it in a `finally` (keep the `finally`: an
 exception must not strand the singleton in SPO mode).
@@ -66,7 +66,10 @@ exception must not strand the singleton in SPO mode).
 deleted and the JV app must still compile and run. `jv_analyzer_window.py` and
 `app_controller.py` guard the import with try/except (`SPO_AVAILABLE`); SPO
 features become no-ops when absent. Keep it that way — SPO never leaks into the
-JV core.
+JV core. `mpp/` and `spc/` follow the same rule (`MPP_AVAILABLE`,
+`SPC_AVAILABLE`); SPC goes further and wires itself in (`spc/spc_install.py`),
+so the window and controller only call `install()` and read
+`controller.spc_running` in their shared run guards.
 
 **PyMeasure `Manager` for JV sweeps, a custom `QThread` for SPO.** JV sweeps are
 a queue of experiments, which is what `Manager`/`Worker` is for. An SPO run is
@@ -117,6 +120,14 @@ src/solarjv_analyzer/
 │   ├── spo_analysis.py         # compute_spo_metrics
 │   ├── spo_report.py           # crash-safe CSV (fsync per row) + final report
 │   └── spo_widget.py           # SPO tab + live power-vs-time plot
+├── spc/                        # optional module: constant-current hold
+│   ├── spc_analysis.py         # compute_spc_metrics
+│   ├── spc_report.py           # SpcReport (SpoReport + Status) + read_report
+│   ├── spc_procedure.py        # SpcProcedure (SpoProcedure hooks)
+│   ├── spc_params.py           # sidebar Parameters tab
+│   ├── spc_widget.py           # live voltage-vs-time view
+│   ├── spc_runner.py           # run lifecycle (controller.spc)
+│   └── spc_install.py          # builds and wires the mode into the window
 └── utils/
     ├── directory_manager.py    # the path singleton
     └── database.py             # LEGACY plaintext auth — do NOT use or extend
@@ -132,6 +143,7 @@ src/solarjv_analyzer/
 | J‑V sweep procedure | `procedures/jv_procedure.py` |
 | SPO hold / UI | `spo/spo_procedure.py`, `spo/spo_widget.py` |
 | SPO report format | `spo/spo_report.py` |
+| SPC hold / UI / run | `spc/spc_procedure.py`, `spc/spc_params.py`, `spc/spc_runner.py` |
 | Output paths | `utils/directory_manager.py` |
 | Metric math | `analysis/analysis.py` |
 | Colors / fonts / QSS | `gui/theme/tokens.py`, `theme/fonts.py`, `theme/stylesheet.py` |
@@ -178,7 +190,7 @@ recovery.
 - `SpoWorker` is not SPO-specific (Quick JV runs a `JVProcedure` on it);
   SPC reuses it rather than subclassing.
 - The setpoint card (`gui/widgets/vmpp_card.py`, `VmppCard`) is shared by
-  SPO, MPP and (next) SPC. `quantity="voltage"` (default) holds a signed
+  SPO, MPP and SPC. `quantity="voltage"` (default) holds a signed
   voltage; `quantity="current"` holds the SIZE of a current, and `current()`
   signs it from the architecture (n-i-p negative, p-i-n positive; the J-V tab
   in Manual mode, the card's toggle in Quick JV mode). A typed minus or a
@@ -201,6 +213,24 @@ recovery.
   cleanup belongs to `on_abort_returned` (JV phase) and
   `_on_combined_spo_finished` (SPO phase), which need `_combined_mode` still set.
 - SPO uses its own block tags, distinct from the JV ones.
+
+### SPC module
+- Built from SPO's hooks (above) and shared widgets, not by subclassing
+  `SpoWidget`: `SpcParameterTab` composes `VmppCard(quantity="current")`,
+  `UnitField` and `SingleChannelSelector`.
+- **Every shared run guard must see an SPC run.** `controller.spc_running`
+  feeds `_second_phase_running()` (the idle watchdog), `_refuse_busy`, the
+  mode-switch guard, logout and `closeEvent`. Missing from the watchdog, it
+  returned the window to idle mid-hold and disabled Abort with the source on.
+  `tests/gui/test_spc_mode.py`.
+- `SpcRunner._on_finished` is the only wind-up path: `SpoWorker` emits
+  `run_finished` from a `finally`, failures included.
+- A report is SPC because its parameters include `Hold Current (A)`.
+  `load_files` tries the SPC reader first; `SpoWidget.parse_report` refuses
+  such files (by text, so `spo/` does not import `spc/`).
+- Start refuses a hold current above a fixed source range before touching
+  the instrument: the Keithley would only log the error (AUDIT S6) and hold
+  something else.
 
 ### SPO writes a journal and a report — only the report survives
 `SpoReport` opens the raw CSV at run start and flushes + `fsync`s every sample,
@@ -231,12 +261,15 @@ publisher's exclusive-create guarantee if aimed at the store. Tests:
 `tests/spo/test_spo_raw_discard.py`.
 
 ### Output routing — each mode files into its own folder
-`DirectoryManager.mode` decides the folder (`Calibration` / `Main` / `SPO`) and
-every producer resolves through it. Two paths are easy to get wrong:
+`DirectoryManager.mode` decides the folder (`Calibration` / `JV` / `MPP` /
+`SPO` / `SPC`; `JV` was called `Main` before, and `store/paths.py` maps old
+`Main` folders) and every producer resolves through it. The SPO, MPP and SPC
+procedures each switch the mode to their own folder (SPO and SPC through
+`MODE_NAME`) and restore it. Two paths are easy to get wrong:
 
-- `file_params['directory']` comes from the file panel, which always shows the
-  **Main** folder. Anything derived from it lands in Main — correct for JV
-  reports, wrong for everything else.
+- `file_params['directory']` comes from the file panel's directory field.
+  Anything derived from it lands in that folder — correct for JV reports,
+  wrong for everything else.
 - A **combined JV+SPO** run passes an explicit `csv_path` to `SpoProcedure`,
   which skips the mode resolution the procedure does for itself. So
   `start_combined_run` resolves the SPO folder explicitly, with the singleton's

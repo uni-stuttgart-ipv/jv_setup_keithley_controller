@@ -31,31 +31,33 @@
 9. [Device Architecture: n‑i‑p vs p‑i‑n](#device-architecture-n‑i‑p-vs-p‑i‑n)
 10. [Analysis-Settings Field Wiring (audit note)](#analysis-settings-field-wiring-audit-note)
 11. [SPO — Set‑Point Operation](#spo--set‑point-operation)
-12. [MPP — Maximum Power Point Tracking](#mpp--maximum-power-point-tracking)
-13. [JV + MPP — the combined run](#jv--mpp--the-combined-run)
-14. [The shared MPP settings](#the-shared-mpp-settings)
-15. [The shared Hold Voltage card](#the-shared-hold-voltage-card)
-16. [The live log](#the-live-log)
-17. [Commissioning a lab PC](#commissioning-a-lab-pc)
-18. [Testing](#testing)
-19. [Building Standalone Applications](#building-standalone-applications)
-20. [Project Structure](#project-structure)
-21. [Configuration](#configuration)
-22. [Data Format](#data-format)
-23. [Development Guide](#development-guide)
-24. [License](#license)
+12. [SPC — Constant-Current Hold](#spc--constant-current-hold)
+13. [MPP — Maximum Power Point Tracking](#mpp--maximum-power-point-tracking)
+14. [JV + MPP — the combined run](#jv--mpp--the-combined-run)
+15. [The shared MPP settings](#the-shared-mpp-settings)
+16. [The shared Hold Voltage card](#the-shared-hold-voltage-card)
+17. [The live log](#the-live-log)
+18. [Commissioning a lab PC](#commissioning-a-lab-pc)
+19. [Testing](#testing)
+20. [Building Standalone Applications](#building-standalone-applications)
+21. [Project Structure](#project-structure)
+22. [Configuration](#configuration)
+23. [Data Format](#data-format)
+24. [Development Guide](#development-guide)
+25. [License](#license)
 
 ---
 
 ## Overview
 
-**SolarJV Analyzer** is a Python-based, PyQt5 graphical application for automated, multi-channel **J–V (current–voltage) sweep characterisation**, **MPP (maximum power point) tracking** and **SPO (Set‑Point Operation) long-term stability testing** of solar cells. It provides a complete experimental pipeline: from instrument control to real-time visualisation, on-the-fly solar cell metric extraction, and structured data export.
+**SolarJV Analyzer** is a Python-based, PyQt5 graphical application for automated, multi-channel **J–V (current–voltage) sweep characterisation**, **MPP (maximum power point) tracking**, **SPO (Set‑Point Operation) long-term stability testing** and **SPC (constant-current hold, including Voc tracking)** of solar cells. It provides a complete experimental pipeline: from instrument control to real-time visualisation, on-the-fly solar cell metric extraction, and structured data export.
 
 The landing tab runs **JV + MPP** as one combined experiment: sweeps on every
 selected channel, then maximum-power-point tracking on whichever channel won,
-seeded with that channel's signed Vmpp. The Advanced tab offers the same three
-modes standalone — **JV Sweep**, **MPP** and **SPO** — sharing one instrument
-stack, one output pipeline, one Hold Voltage card and one Plot | Log switch.
+seeded with that channel's signed Vmpp. The Advanced tab's mode drop-down
+offers four modes standalone — **JV Sweep**, **MPP**, **SPO** and **SPC** —
+sharing one instrument stack, one output pipeline, one setpoint card and one
+Plot | Log switch.
 
 The software interfaces directly with a **Keithley 2400 SourceMeter** and a **6‑channel multiplexer** to measure up to six solar cells sequentially in a single experimental run. It supports **dual-direction sweeps** (forward + reverse) for hysteresis analysis and **device architecture selection** (n‑i‑p / p‑i‑n) with quadrant-agnostic metric computation.
 
@@ -72,6 +74,7 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **Multi-Channel J–V Sweeps** | Hardware-controlled staircase sweeps on up to 6 channels via the Keithley 2400's built-in trigger model and buffer |
 | **Dual-Direction Sweeps** | Per-channel Forward + Reverse sweeps with automatic hysteresis-aware metric extraction |
 | **SPO Stability Testing** | Constant-voltage hold with configurable duration, sampling interval, and pre-conditioning time |
+| **SPC Constant-Current Hold** | Holds a current (Impp, or 0 A for Voc tracking) and logs the voltage, with compliance voltage and Auto/fixed ranges |
 | **Real-Time Plotting** | Live I–V and Power–vs–Time curves via pyqtgraph with channel-coloured traces |
 | **Instrument Status** | Red/green connectivity lights for Keithley and MUX |
 
@@ -515,6 +518,74 @@ Every SPO sample is written to a raw CSV file and flushed to disk with `os.fsync
 
 ---
 
+## SPC — Constant-Current Hold
+
+SPC is SPO with the roles swapped: the Keithley sources a fixed **current**
+and samples the **voltage** over the hold. Holding **0 A** keeps the cell at
+open circuit, which is Voc tracking (the old LabVIEW software's DC tab,
+*Source I, Measure V*).
+
+| | SPO | SPC |
+|---|---|---|
+| Held | voltage (Vmpp) | current (Impp, or 0 A) |
+| Measured | current over time | voltage over time |
+| Limit | compliance current | compliance voltage |
+
+### SPC Workflow
+
+1. **Hold current** — a Quick JV fills the unrounded |Impp| and picks the unit
+   (A / mA / µA) that keeps its digits, or type the size by hand. You enter
+   the **size**; the **n‑i‑p / p‑i‑n toggle sets the sign**: n‑i‑p holds a
+   **negative** current, p‑i‑n a **positive** one (the cell generating in
+   both). A typed minus sign is refused, never `abs()`‑ed.
+2. **Instrument settings** — Compliance Voltage (default **21 V**, the 2400's
+   maximum), Source Range and Measure Range, each **Auto** or fixed. Start
+   refuses a hold current that does not fit a fixed source range. 2‑wire /
+   4‑wire comes from the Instrument tab; NPLC 1.
+3. **Run settings** — hold duration, sampling interval (default 1 s), averages
+   per sample (default 1), pre-conditioning (default 0 s), one channel.
+4. **Data collection** — voltage, current and power every interval, into the
+   same crash-safe journal as SPO. The live view plots **voltage against
+   time**; there is no power plot, because with the current constant power is
+   the voltage curve times a constant (same shape, same drift %, flat zero at
+   0 A). Power is still shown as a readout and written to the report.
+5. **Report** — in its own **`SPC`** folder (locally and on the store), same
+   blocks as SPO plus a `Status` column. Open routes it to the SPC view; the
+   SPO view refuses it.
+
+**Compliance.** A sample with |V| ≥ 0.99 × the voltage limit (the compliance
+voltage, or a fixed measure range if that is lower) is the instrument's
+ceiling, not the cell's voltage. It is marked `COMPLIANCE` in the `Status`
+column and counted as a Compliance Hit; it is **never removed** and does not
+stop the run. If a cell cannot carry the held current, the Keithley drives it
+up to the compliance voltage, in reverse bias: there is deliberately no
+auto-stop, so lower the Compliance Voltage for a fragile cell.
+
+### SPC Metrics — Calculation & Validation
+
+| Metric | Definition |
+|--------|-------------|
+| Hold Current (A) | Mean of the measured current, **signed** |
+| Initial / Final Voltage (V) | Mean of the first / last 5 samples, **signed** (p‑i‑n holds at negative voltage) |
+| Mean / Std Voltage (V) | Over the whole hold |
+| Voltage Drift (%) | (\|V_final\| − \|V_initial\|) / \|V_initial\| × 100 on the edge averages. **Negative = the voltage fell**, for n‑i‑p and p‑i‑n alike. NaN if \|V_initial\| < 1 µV (e.g. a 0 V baseline) |
+| Power metrics | SPO's, from the same samples and the same `P_gen = −(V·I)` convention: Mean / Std / Max / Min / Initial / Final Power (mW), Power Drift (%), Total Energy (J). With the current constant, Power Drift equals Voltage Drift; at 0 A power is zero and Power Drift is NaN |
+| Compliance Hits | Samples marked `COMPLIANCE`, counted, not removed |
+| Sample Count | Number of valid (non-NaN) samples |
+
+Voltages are written to 1 µV, drift to 0.001 %. Input handling is SPO's:
+equal-length arrays (`ValueError` otherwise), NaN samples dropped,
+out-of-order timestamps sorted.
+
+Validation (`tests/spc/test_spc_analysis.py`): expected values are derived by
+hand — a linear 1.10 V − 1 mV/s hold at −1 mA over 100 s gives edges
+1.098 / 1.003 V, drift −8.652 % and 0.1039995 J; the p‑i‑n mirror of the same
+hold gives the same drift; 0 A gives a NaN power drift; compliance samples
+are counted and kept. `tests/spc/test_spc_procedure.py` pins the exact SCPI
+sequence (`:SOUR:FUNC CURR` … `:SENS:VOLT:PROT 21.0`).
+
+---
+
 ## MPP — Maximum Power Point Tracking
 
 MPP is an **active** stability test, where SPO is a passive one. Instead of
@@ -671,7 +742,10 @@ of the main window.
 ## The shared Hold Voltage card
 
 The **standalone** MPP and SPO tabs use **one** widget
-(`gui/widgets/vmpp_card.py`) for setting the hold / start voltage. The
+(`gui/widgets/vmpp_card.py`) for setting the hold / start voltage. SPC uses
+the same card as **Hold Current** (`quantity="current"`): the size of the
+current in A / mA / µA, signed by the architecture, filled from the unrounded
+Impp. The
 combined JV + MPP tab deliberately has no card — the sweep supplies the start
 voltage, and a card there would offer a second answer to a settled question.
 
@@ -896,6 +970,14 @@ jv_setup_keithley_controller/
 │   │   ├── mpp_analysis.py             # compute_mpp_metrics (drift, flips, clamps)
 │   │   ├── mpp_report.py               # Journal per sample + formatted report
 │   │   └── mpp_widget.py               # MPP configuration + live P-vs-t plot
+│   ├── spc/                            # constant-current hold (optional)
+│   │   ├── spc_analysis.py             # compute_spc_metrics (voltage drift + SPO power)
+│   │   ├── spc_report.py               # SpoReport + Status column; report reader
+│   │   ├── spc_procedure.py            # sources current, measures voltage (SpoProcedure hooks)
+│   │   ├── spc_params.py               # sidebar Parameters tab
+│   │   ├── spc_widget.py               # live V-vs-t plot + readouts
+│   │   ├── spc_runner.py               # run lifecycle: start, abort, finish, open
+│   │   └── spc_install.py              # adds the mode to the main window
 │   ├── store/
 │   │   ├── paths.py                    # Store root, per-user/date/mode layout
 │   │   ├── identity.py                 # Stable report identity
@@ -987,17 +1069,42 @@ guessing an area. Reports written before 2026-12-07 label the column plain `J`
 and hold **A** (dual sweep, calibration) or **mA** (single sweep) — never mA/cm²;
 the app tells them apart by the recorded Isc when it reopens them.
 
-SPO reports use an additional block:
+SPO reports carry the same parameter and summary blocks (one header row, one
+value row) followed by the time series. Power in the series is written as
+measured, V·I in mW, so it is negative while the cell generates; the metrics
+use `P_gen = −(V·I)`. Reports written before the summary was renamed carry a
+row-wise `[[ SPO METRICS ]]` block instead, and still open.
 
 ```csv
-[[ SPO METRICS ]]
-Metric,Value,Unit
-mean_power_mw,8.7,mW
-drift_percent,1.2,%
+[[ EXPERIMENTAL PARAMETERS ]]
+Hold Voltage (V),Hold Duration (s),Sampling Interval (s),Pre-conditioning Time (s),Channel,Device Area (cm2),User Name
+-0.85,300.0,1.0,5.0,1,0.089,user
+
+[[ ANALYSIS SUMMARY ]]
+Channel,hold_voltage_v (V),hold_duration_s (s),mean_current_a (A),mean_power_mw (mW),drift_percent (%),...
+1,-0.85,299.0,0.0102,8.7,-1.2,...
 
 [[ TIME SERIES DATA ]]
 Time (s),Voltage (V),Current (A),Power (mW)
-0.0000,0.6000,-0.01500,9.000
+0.0,-0.85,0.0106,-9.01
+```
+
+SPC reports have the same blocks. `Hold Current (A)` is the first parameter
+(it is what marks the file as SPC) and the series ends with a `Status` column:
+
+```csv
+[[ EXPERIMENTAL PARAMETERS ]]
+Hold Current (A),Architecture,Compliance Voltage (V),Source Range (A),Measure Range (V),Averages per Sample,Hold Duration (s),...
+-0.0015,n-i-p,21.0,Auto,Auto,1,300.0,...
+
+[[ ANALYSIS SUMMARY ]]
+Channel,hold_current_a (A),hold_duration_s (s),initial_voltage_v (V),final_voltage_v (V),...,voltage_drift_percent (%),...,compliance_hits,sample_count
+2,-0.0015,299.0,1.098,1.003,...,-8.652,...,0,300
+
+[[ TIME SERIES DATA ]]
+Time (s),Voltage (V),Current (A),Power (mW),Status
+0.0,1.1,-0.0015,-1.65,OK
+1.0,1.09,-0.0015,-1.635,OK
 ```
 
 ---
@@ -1035,7 +1142,7 @@ Time (s),Voltage (V),Current (A),Power (mW)
 ### Key Architectural Patterns
 
 - **Singleton `DirectoryManager`** — one instance across the entire application
-- **SPO and MPP are optional** — both packages are imported behind `try/except ImportError` guards; the JV application runs without either
+- **SPO, MPP and SPC are optional** — each package is imported behind a `try/except ImportError` guard; the JV application runs without any of them, and a missing mode is greyed out in the drop-down
 - **One shared card, two tabs** — the standalone MPP and SPO tabs both embed
   `VmppCard`; it owns the Quick JV run, and `device_settings()` decides
   whether area/compliance come from the card or the J–V Parameters tab

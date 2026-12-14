@@ -1,4 +1,4 @@
-# Metric contracts — read before touching `analysis/` or `spo/`
+# Metric contracts — read before touching `analysis/`, `spo/` or `spc/`
 
 These are the invariants that survived a physics audit. Each one exists because
 breaking it produced wrong science in a real report. The professor-facing
@@ -8,8 +8,9 @@ keep it in sync with any algorithm change.
 ## Workflow (non-negotiable)
 
 Any change to metric computation is **test-first**: add or adjust the test in
-`tests/analysis/test_scientific_correctness.py` or
-`tests/spo/test_spo_scientific_correctness.py` **before** the fix, and confirm
+`tests/analysis/test_scientific_correctness.py`,
+`tests/spo/test_spo_scientific_correctness.py` or
+`tests/spc/test_spc_analysis.py` **before** the fix, and confirm
 it fails against the old code. Every expected value must be derived
 analytically from the generating physical model (single-diode equation, `brentq`
 roots, dense-grid optima) — **never** transcribed from the implementation's own
@@ -17,7 +18,7 @@ output. "Based on actual test results" fixtures are how three sign/consistency
 bugs survived 110 passing tests. The `physics-change` skill has the full
 procedure.
 
-Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo -q`.
+Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo tests/spc -q`.
 
 ## JV metrics (`analysis/analysis.py`)
 
@@ -82,3 +83,23 @@ Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo -
   display `P_gen`. Reverting to raw `V·I` flips the drift sign in every report.
 - Drift from a ~zero baseline is `NaN`; a length mismatch raises; out-of-order
   timestamps are sorted.
+
+## SPC metrics (`spc/spc_analysis.py`)
+
+- **The held current is signed by the architecture, never by `abs()`.** The
+  setpoint card holds the size; `VmppCard.current()` signs it (n-i-p negative,
+  p-i-n positive) and `SpcProcedure` sends it to `:SOUR:CURR` as given. An
+  `abs()` anywhere on that path holds a p-i-n cell (or an n-i-p one) at the
+  wrong polarity, driving it instead of letting it generate.
+- **Voltages are signed; voltage drift is on |V|.** p-i-n holds at negative
+  voltage, so `(|V_final| − |V_initial|) / |V_initial|` makes a falling
+  voltage read negative for both architectures. Edge averages are the first /
+  last 5 samples, as in SPO. A baseline under 1 µV gives `NaN`, never 0.
+- **Power metrics are SPO's**, from `compute_spo_metrics` on the same samples:
+  the `P_gen = −(V·I)` convention and its signs carry over unchanged. With a
+  constant current, power drift equals voltage drift; at 0 A it is `NaN`.
+- **Compliance samples are counted, never removed.** A sample within 1 % of
+  the voltage limit (compliance, or a lower fixed measure range) is the
+  instrument's ceiling. It keeps its row, marked `COMPLIANCE`, and is counted
+  in `compliance_hits`; the metrics include it. (J-V is different: clamped
+  sweep points are filtered out, because there they would corrupt Isc/FF.)

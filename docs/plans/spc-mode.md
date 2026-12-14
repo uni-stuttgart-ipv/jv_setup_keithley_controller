@@ -1,6 +1,6 @@
 # Spec — SPC (constant-current hold) and the Advanced mode drop-down
 
-Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down), 3 (unrounded Impp), 4 (SPO procedure/report hooks), 5 (current card) and 6 (the SPC package, `src/solarjv_analyzer/spc/`) are built; step 7 (docs) is next.
+Status: **built, awaiting the rig check.** Agreed 2026-12-14; tracks GitHub issue #25. All seven steps are done; the SPC package is `src/solarjv_analyzer/spc/`. What only the rig can confirm is below and in [`docs/lab-checklist-2026-12-14.md`](../lab-checklist-2026-12-14.md).
 
 Two changes, done in this order:
 

@@ -58,10 +58,20 @@ permanently blank. Regression test:
 ## The Log page — one design in every view
 
 Every graph area carries the same centred **Plot | Log** pill bar, built by
-`_make_plot_log_switch()`: the JV+SPO graphs, the Advanced JV plot and the
-Advanced SPO plot. Switching view never moves the log or changes how it looks.
-The log replaces only the graph it sits above — the Experiment Queue below
-stays visible — and the view's Save-plot button hides on the Log page.
+`_make_plot_log_switch()`: the JV+MPP graphs, the Advanced JV plot and the
+Advanced MPP, SPO and SPC views (those three through `_wrap_in_plot_log()`).
+Switching view never moves the log or changes how it looks. The log replaces
+only the graph it sits above — the Experiment Queue below stays visible — and
+the view's Save-plot button hides on the Log page.
+
+**Save Plot as PNG — one routine, one placement rule.** Every button calls
+`_save_plot_png(plot, mode)` (PlotItem or PlotWidget; the dialog opens in the
+mode's folder on the experiment name). For MPP, SPO and SPC the button is made
+by `_wrap_in_plot_log(graph, plot, folder)` and inserted **directly below the
+plot's card**, before Live Metrics — the J‑V layout: plot, button, next
+section. A view gets it by passing its plot; never build a second button or a
+second export path. A placeholder view (package not installed) passes no plot
+and gets no button. `tests/gui/test_save_plot_png.py`.
 
 pymeasure's `LogWidget` is **gone**, along with its handler and the
 `_create_fallback_handler` path. It could not be used in more than one place:
