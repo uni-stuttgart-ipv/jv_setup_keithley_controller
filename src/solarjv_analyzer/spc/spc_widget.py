@@ -1,4 +1,8 @@
-"""SPC's live view: voltage against time, power on a second tab, readouts.
+"""SPC's live view: voltage against time, and readouts.
+
+No power plot: with the current held constant, power is the voltage curve
+times a constant, with the same shape and the same drift %, and at 0 A it
+is flat zero. Power stays in the readouts and the report.
 
 Same shape as the SPO and MPP views (a plot card that takes the slack, a
 metrics card below), so an operator who knows one reads the others.
@@ -10,21 +14,11 @@ import os
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
-from solarjv_analyzer.gui.theme import MPP_POWER_COLOR, MPP_VOLTAGE_COLOR
+from solarjv_analyzer.gui.theme import MPP_VOLTAGE_COLOR
 from solarjv_analyzer.spc.spc_analysis import COMPLIANCE
 from solarjv_analyzer.spc.spc_report import read_report
 
 logger = logging.getLogger(__name__)
-
-
-def _plot(left_label: str, units: str, color: str):
-    widget = pg.PlotWidget()
-    widget.setBackground("w")
-    widget.showGrid(x=True, y=True, alpha=0.3)
-    widget.setLabel("bottom", "Time", units="s")
-    widget.setLabel("left", left_label, units=units)
-    curve = widget.plot([], [], pen=pg.mkPen(color, width=2))
-    return widget, curve
 
 
 class SpcWidget(QtWidgets.QWidget):
@@ -34,7 +28,7 @@ class SpcWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.main_window = main_window
         self.param_tab = param_tab
-        self._times, self._voltages, self._powers_mw = [], [], []
+        self._times, self._voltages = [], []
         self._hits = 0
         self._build_ui()
 
@@ -46,16 +40,16 @@ class SpcWidget(QtWidgets.QWidget):
         layout.addWidget(self._build_metrics_card())
 
     def _build_plot_card(self):
-        card = QtWidgets.QGroupBox("Live Voltage and Power vs Time")
+        card = QtWidgets.QGroupBox("Live Voltage vs Time")
         layout = QtWidgets.QVBoxLayout(card)
-        self.voltage_plot, self.voltage_curve = _plot(
-            "Voltage", "V", MPP_VOLTAGE_COLOR)
-        self.power_plot, self.power_curve = _plot("Power", "W", MPP_POWER_COLOR)
-        self.plot_tabs = QtWidgets.QTabWidget()
-        self.plot_tabs.setDocumentMode(True)
-        self.plot_tabs.addTab(self.voltage_plot, "Voltage")
-        self.plot_tabs.addTab(self.power_plot, "Power")
-        layout.addWidget(self.plot_tabs)
+        self.voltage_plot = pg.PlotWidget()
+        self.voltage_plot.setBackground("w")
+        self.voltage_plot.showGrid(x=True, y=True, alpha=0.3)
+        self.voltage_plot.setLabel("bottom", "Time", units="s")
+        self.voltage_plot.setLabel("left", "Voltage", units="V")
+        self.voltage_curve = self.voltage_plot.plot(
+            [], [], pen=pg.mkPen(MPP_VOLTAGE_COLOR, width=2))
+        layout.addWidget(self.voltage_plot)
 
         row = QtWidgets.QHBoxLayout()
         row.addStretch(1)
@@ -89,10 +83,9 @@ class SpcWidget(QtWidgets.QWidget):
 
     # -- a run ------------------------------------------------------------
     def start(self, hold_current_a: float):
-        self._times, self._voltages, self._powers_mw = [], [], []
+        self._times, self._voltages = [], []
         self._hits = 0
         self.voltage_curve.setData([], [])
-        self.power_curve.setData([], [])
         for key in ("voltage", "initial", "drift", "power", "hits"):
             self.readouts[key].setText("--")
         self.readouts["current"].setText(f"{hold_current_a:+.6g} A")
@@ -101,15 +94,13 @@ class SpcWidget(QtWidgets.QWidget):
         self.param_tab.set_config_enabled(False)
 
     def add_sample(self, record: dict):
-        """One live sample. Power is drawn as GENERATED power, -(V*I),
-        positive while the cell delivers -- as SPO and MPP draw it."""
+        """One live sample. The power readout is GENERATED power, -(V*I),
+        positive while the cell delivers -- as SPO and MPP show it."""
         elapsed, voltage = record["Time (s)"], record["Voltage (V)"]
         power_w = -record["Power (W)"]
         self._times.append(elapsed)
         self._voltages.append(voltage)
-        self._powers_mw.append(power_w * 1000.0)
         self.voltage_curve.setData(self._times, self._voltages)
-        self.power_curve.setData(self._times, [p / 1000.0 for p in self._powers_mw])
         if record.get("Status") == COMPLIANCE:
             self._hits += 1
         self.readouts["voltage"].setText(f"{voltage:+.4f} V")
@@ -147,12 +138,9 @@ class SpcWidget(QtWidgets.QWidget):
             return False
         self._times = data["times"]
         self._voltages = data["voltages"]
-        self._powers_mw = [-p for p in data["powers_mw"]]   # as drawn live
         self._hits = data["status"].count(COMPLIANCE)
         self.voltage_curve.setData(self._times, self._voltages)
-        self.power_curve.setData(self._times, [p / 1000.0 for p in self._powers_mw])
         self.voltage_plot.autoRange()
-        self.power_plot.autoRange()
         held = data["parameters"].get("Hold Current", "--")
         self.readouts["current"].setText(f"{held} A")
         self.readouts["voltage"].setText(f"{self._voltages[-1]:+.4f} V")

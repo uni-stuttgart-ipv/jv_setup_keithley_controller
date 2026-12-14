@@ -8,7 +8,7 @@ without this package the application runs and the SPC mode is greyed out.
     spc_report     the report writer and reader (adds a Status column)
     spc_procedure  the instrument side, built on SpoProcedure's hooks
     spc_params     the sidebar Parameters tab
-    spc_widget     the live view: voltage and power against time
+    spc_widget     the live view: voltage against time, and readouts
     spc_runner     the run lifecycle (start, abort, finish, open a report)
     spc_install    how the mode is added to the main window
 """

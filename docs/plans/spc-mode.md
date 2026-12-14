@@ -118,9 +118,12 @@ the same way).
 
 ### B6. Live view
 
-The main plot shows voltage against time, with power on a second tab (the same
-graph/log wrapper as SPO and MPP). Readouts: current V, initial V, drift %,
-held current, power.
+The plot shows voltage against time only (in the same graph/log wrapper as
+SPO and MPP). There is no power plot (decided 2026-12-14): with the current
+held constant, power is the voltage curve times a constant, so it has the
+same shape and the same drift %, and at 0 A it is flat zero. Power stays in
+the readouts and in the report, which keeps SPO's layout. Readouts: current
+V, initial V, drift %, held current, power.
 
 ### B7. Scope
 
