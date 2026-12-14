@@ -2792,10 +2792,22 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
     def save_plot(self):
         """Export the current JV plot as a PNG image (legacy view)."""
+        self._save_plot_png(self.plot_widget.plot)
+
+    def _save_plot_png(self, plot, mode: str = None):
+        """Ask for a filename and export `plot` as a PNG.
+
+        The one routine behind every "Save Plot as PNG" button. `plot` is a
+        PlotItem or a PlotWidget: ImageExporter needs the PlotItem (handed a
+        widget it raises `AttributeError: views`). The dialog opens in
+        `mode`'s folder (None: the current one), on the experiment name.
+        """
         try:
-            exporter = ImageExporter(self.plot_widget.plot)
+            if isinstance(plot, pg.PlotWidget):
+                plot = plot.getPlotItem()
+            exporter = ImageExporter(plot)
             prefix = self.file_panel.filename_input.text().strip()
-            start = self.dir_manager.dialog_start_dir()
+            start = self.dir_manager.dialog_start_dir(mode)
             suggestion = os.path.join(start, prefix) if prefix else start
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, "Save Plot", suggestion, "PNG Image (*.png)"
