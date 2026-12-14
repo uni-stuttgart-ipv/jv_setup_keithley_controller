@@ -448,7 +448,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         self.dir_manager = DirectoryManager(username=self.username, parent=self, mode="JV")
         self.dir_manager.set_mode("JV")
 
-        self.setWindowTitle("Custom JV Analyzer")
+        self.setWindowTitle("JV Analyzer")
         self.resize(1200, 720)
         self.setMinimumSize(1000, 700)
 
