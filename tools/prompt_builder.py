@@ -55,33 +55,38 @@ def _load_tokens():
 
 
 def render_auth_rules() -> str:
-    """Rules for the auth/login flow, which is deliberately EXCLUDED from the
-    main design system (it keeps its own dark navy + green palette). The
-    canonical values below mirror src/solarjv_analyzer/auth/login_dialog.py.
+    """Rules for the sign-in window, which has its own small dark palette
+    (the LOGIN_* block in gui/theme/tokens.py; the values below mirror it).
 
-    Without this, style-check evaluates auth screens against the main-app
-    teal rule and emits a single false "green should be teal" complaint on
-    every screen — while missing the real drift (muted text, button radius,
-    danger color) because the main-app spec never mentions those tokens."""
+    Without this, style-check judges the sign-in screens against the main
+    app's light theme and flags the dark glass and the gold accents on every
+    screen, while missing the real drift (button colour, muted text, error
+    colour) because the main-app spec never mentions those tokens."""
     return "\n".join(
         [
-            "AUTH FLOW DESIGN RULES (source: auth/login_dialog.py — the auth flow is",
-            "deliberately EXCLUDED from the main app theme, so teal #053a46 does NOT",
-            "apply here):",
+            "SIGN-IN WINDOW DESIGN RULES (source: the LOGIN_* block of",
+            "gui/theme/tokens.py; auth/login_dialog.py and auth/login_widgets.py).",
+            "The window is a dark lab photograph with one frosted-glass card in the",
+            "middle; the main app's light surfaces do NOT apply here.",
             "",
             "Color semantics:",
-            "- Primary action buttons (Sign In, Register, Send Verification Code, Verify,",
-            "  Set New Password) MUST be green #10b981 with white text; hover #34d399,",
-            "  pressed #059669. Green-on-navy is CORRECT here — do not flag it as a",
-            "  teal violation.",
-            "- Surfaces: window #0f172a, card #1e293b (dark navy).",
-            "- Text: primary #f1f5f9, muted #94a3b8.",
-            "- Inputs: background rgba(30,41,59,0.8), border rgba(148,163,184,0.15),",
-            "  radius 10px, focus border 1px #10b981.",
-            "- Error / danger text: #f87171.",
-            "- Primary button: radius 10px, font-size 15px, padding 14px 0.",
-            "- Secondary/link buttons (Cancel, Resend Code, Forgot password?):",
-            "  transparent background, muted #94a3b8 text, hover #f1f5f9.",
+            "- Primary buttons (Sign in, Continue, Send code, Verify, Set new password)",
+            "  MUST be teal: a vertical gradient #147a8d to #0d6070 with white text,",
+            "  radius 12px, height 48px. A button turns green #13806a only AFTER its",
+            "  step succeeded (\"Signed in\", \"Verified\") - that green is a status.",
+            "- Gold #f2c019 is CORRECT on: the moving beam round the card's edge, the",
+            "  focused field's border and halo, the filled step-bar segments, and the",
+            "  focused field's label (#f6d77a). Do not flag gold there.",
+            "- Text links (Forgot password?, Change email, Resend code): gold #e9d58a.",
+            "  \"Back to sign in\" is muted #dce6f0 at 65 % opacity.",
+            "- Card: dark glass #0e182c to #081020 over a blurred photograph, radius 22px.",
+            "- Text: primary #ffffff, muted #dce6f0 at 60-72 % opacity.",
+            "- Fields: white at 6 % fill, white 12 % border, radius 12px, height 50px,",
+            "  with the label inside that floats up when focused or filled.",
+            "- Passed checks and the \"Email verified\" chip: green #6ee7b7 (status).",
+            "- Errors: border and icon #f87171, text #fecaca.",
+            "- Every step of create-account and reset-password stays in the same card",
+            "  and shows \"Step n of N\" with a step bar; a separate pop-up is a defect.",
         ]
     )
 
@@ -226,8 +231,8 @@ STEP 3 — SYNTHESIZE:
 
 def _consistency_check_prompt(rules: str) -> str:
     return f"""You are a visual QA reviewer comparing MULTIPLE rendered screenshots of the
-SAME PyQt5 application's authentication flow (login, register, forgot-password,
-OTP verification). Each attached image shows a DIFFERENT step of one flow, and
+SAME PyQt5 application's sign-in window (sign in, create account, reset password,
+and the emailed-code steps). Each attached image shows a DIFFERENT step of one flow, and
 they must share a single visual language. The images are labeled IMAGE 1..N in
 the order attached.
 

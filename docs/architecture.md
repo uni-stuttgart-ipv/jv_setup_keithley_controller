@@ -95,9 +95,9 @@ src/solarjv_analyzer/
 ├── auth/                # SQLite users, Argon2id, session logging, SMTP OTP
 │   ├── database.py      # init_db, register_user, authenticate_user
 │   ├── session.py       # SessionManager singleton + per-session log file
-│   ├── login_dialog.py  # login/registration UI (deliberately NOT themed)
-│   ├── email_service.py # OTP generation/verification, rate limits, HTML mail
-│   └── otp_widget.py    # 6-digit OTP input + modal
+│   ├── login_dialog.py  # sign-in window: sign in, create account, reset (one card)
+│   ├── login_widgets.py # its painted pieces: glass card, beam, fields, code boxes
+│   └── email_service.py # OTP generation/verification, rate limits, HTML mail
 ├── windows/
 │   └── calibration_window.py   # the mandatory gate + checklist dialog
 ├── gui/
@@ -448,8 +448,9 @@ test: `tests/gui/test_mux_status_light.py`.
 - Primary auth is `auth/database.py`: Argon2id password hashing via
   `argon2-cffi`. `utils/database.py` is a **legacy plaintext** module — do not
   use or extend it (and it still ships; see AUDIT C6).
-- Registration includes email OTP verification (`auth/email_service.py`,
-  `auth/otp_widget.py`).
+- Registration and password reset include email OTP verification
+  (`auth/email_service.py`). The code is entered as a step inside the
+  sign-in window's card, not in a separate dialog (`docs/ui.md`).
 - **SMTP credentials resolve through a cascade**:
   `S:\solarjv_email_config.json` (Windows lab deployment) → environment
   variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`,

@@ -116,19 +116,19 @@ def test_unknown_theme_raises(tok):
 
 
 # --------------------------------------------------------------------------
-# theme="auth" — the auth flow palette, so green is not misfired as teal
+# theme="auth" — the sign-in palette, so gold accents are not misfired
 # --------------------------------------------------------------------------
 
 def test_auth_theme_injects_auth_palette_not_teal_rule(tok):
     prompt = pb.build_prompt("style-check", tok=tok, theme="auth")
-    assert "#10b981" in prompt
-    assert "#f1f5f9" in prompt
-    assert "#94a3b8" in prompt
-    # The main-app teal-mandate must not be the rule being applied.
-    assert "MUST be teal" not in prompt
+    assert "#147a8d" in prompt          # teal button
+    assert "#f2c019" in prompt          # gold accent
+    assert "#f87171" in prompt          # error
+    # The main-app light surfaces must not be the rules being applied.
+    assert "#faf9fa" not in prompt
 
 
-def test_auth_theme_declares_green_correct(tok):
+def test_auth_theme_declares_gold_correct(tok):
     prompt = pb.build_prompt("style-check", tok=tok, theme="auth")
     assert "do not flag" in prompt.lower() or "CORRECT" in prompt
 
@@ -148,7 +148,7 @@ def test_consistency_check_prompt_structure(tok):
 def test_consistency_check_inventory_before_rules(tok):
     prompt = pb.build_prompt("consistency-check", tok=tok, theme="auth")
     # The canonical palette hex must appear only after the inventory/diff steps.
-    assert prompt.index("STEP 1") < prompt.index("#10b981")
+    assert prompt.index("STEP 1") < prompt.index("#147a8d")
 
 
 def test_consistency_check_needs_no_reference(tok):

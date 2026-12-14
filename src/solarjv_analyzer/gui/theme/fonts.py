@@ -67,6 +67,18 @@ def mono_family() -> str:
     return _resolve("JetBrains Mono", ("Consolas", "Courier New", "monospace"))
 
 
+def login_display_family() -> str:
+    """Sign-in window headings: Bricolage Grotesque if bundled."""
+    return _resolve("Bricolage Grotesque",
+                    ("Geist", "Inter", "Segoe UI", "Helvetica Neue", "Arial"))
+
+
+def login_body_family() -> str:
+    """Sign-in window text: IBM Plex Sans if bundled."""
+    return _resolve("IBM Plex Sans",
+                    ("Inter", "Segoe UI", "Helvetica Neue", "Arial"))
+
+
 def label_font(size_px: int = 12, weight: int = QtGui.QFont.DemiBold) -> QtGui.QFont:
     """'Label SM': mono, for uppercase micro-labels, +8% letter spacing."""
     f = QtGui.QFont(mono_family())

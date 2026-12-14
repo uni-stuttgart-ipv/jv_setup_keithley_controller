@@ -7,8 +7,8 @@ Provides:
 - User authentication with session logging
 - Forgot-password flow with OTP-gated reset
 - OTP email service (SMTP, rate limiting)
-- OTP verifier widget and modal popup
-- Login dialog (PyQt5, dark themed)
+- Sign-in window (PyQt5): sign in, create account and reset password in one
+  window, with the emailed code entered as a step inside it
 """
 
 from .database import (

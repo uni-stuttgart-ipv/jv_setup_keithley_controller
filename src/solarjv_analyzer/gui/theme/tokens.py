@@ -104,3 +104,32 @@ CHANNEL_COLOR_FALLBACK = "#64748b"
 # one instrument.
 MPP_POWER_COLOR = "#053a46"
 MPP_VOLTAGE_COLOR = "#c2410c"
+
+# ---------------------------------------------------------------------------
+# Sign-in window (auth/login_dialog.py)
+# ---------------------------------------------------------------------------
+# The sign-in window sits on a dark lab photograph, so it has its own small
+# palette. The rules still hold: buttons are teal (a lighter teal than
+# PRIMARY, which would vanish on dark glass), green only reports a status,
+# red only reports a problem. Gold is the brand edge: the card's moving
+# border, the focus ring and the step bar.
+LOGIN_SCENE = "#060c18"          # behind the photograph
+LOGIN_SHADE = "#040914"          # vignette over the photograph
+LOGIN_GLASS_TOP = "#0e182c"      # card glass, top of the gradient
+LOGIN_GLASS_BOTTOM = "#081020"   # card glass, bottom
+LOGIN_TEXT = "#ffffff"
+LOGIN_TEXT_MUTED = "#dce6f0"     # drawn at 55-72 % opacity
+LOGIN_GOLD = "#f2c019"           # the app icon's gold
+LOGIN_GOLD_HEAD = "#ffd666"      # bright head of the border beam
+LOGIN_GOLD_TIP = "#fff7d6"       # its tip
+LOGIN_GOLD_LABEL = "#f6d77a"     # label of the focused field
+LOGIN_LINK = "#e9d58a"           # text links
+LOGIN_BUTTON_TOP = "#147a8d"     # teal button gradient
+LOGIN_BUTTON_BOTTOM = "#0d6070"
+LOGIN_BUTTON_GLOW = "#0e6474"
+LOGIN_SUCCESS_TOP = "#13806a"    # button once its step succeeded (status)
+LOGIN_SUCCESS_BOTTOM = "#0d6a57"
+LOGIN_OK = "#6ee7b7"             # passed checks, "Email verified"
+LOGIN_ERROR = "#f87171"
+LOGIN_ERROR_TEXT = "#fecaca"
+LOGIN_ERROR_LABEL = "#fca5a5"

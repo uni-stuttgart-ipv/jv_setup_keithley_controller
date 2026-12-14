@@ -42,8 +42,31 @@ Layout spacing uses the `SPACING_XS/SM/MD/LG` tokens, not hardcoded pixels.
   `_show_mode()` moves the selector, so a refused switch never shows the wrong
   mode. A new mode is one `add_mode()` call plus its `ModeSpec`. The mouse
   wheel is ignored so scrolling the sidebar cannot switch views.
-- The **login dialog (`auth/`) is deliberately excluded** from the theme — it
-  keeps its own dark styling.
+- The **sign-in window (`auth/`) has its own dark palette**: the `LOGIN_*`
+  block in `tokens.py`, because it sits on a dark photograph. It still keeps
+  the rules: buttons teal, green only for a status, red only for a problem.
+  Gold (the app icon's) marks the card's edge, the focused field and the step bar.
+
+## The sign-in window — one window, every step inside the card
+
+`auth/login_dialog.py` wires the flow and `auth/login_widgets.py` draws it.
+- Sign in, create account and reset password are pages of one frosted card
+  (`stacked`). The steps with an emailed code ("Step 2 of 3") change *inside*
+  the card. There is no second dialog: an earlier version opened the code
+  entry as a pop-up, and the reset flow lost its place.
+- Qt has no live backdrop blur. `LoginScene` blurs the background once and
+  `GlassCard` paints the part under itself. The background must therefore
+  never move, so there is no parallax.
+- Halos and button glows sit outside their widget's rectangle, so the card
+  paints them: any descendant with `paint_halo(painter, offset, fade)` gets one.
+- The beam timer repaints only the card's edge band, about 2 ms a frame. The
+  whole card is repainted only when the pointer moves near it.
+- `LoginDialog(animate=False)` does every step at once and synchronously.
+  `tools/render_auth_previews.py` and `tests/auth/test_login_dialog.py` use it.
+- Esc inside a flow goes back to sign-in. Only Esc on the sign-in page closes
+  the window, which exits the app.
+- Fonts: Bricolage Grotesque for headings and IBM Plex Sans for text, if
+  their files are in `resources/fonts/`; otherwise the system sans.
 
 ## Shared-widget rule
 

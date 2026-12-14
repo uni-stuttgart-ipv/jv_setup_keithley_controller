@@ -1,7 +1,7 @@
 """render_auth_previews.py — offscreen renders of the auth flow screens.
 
-Renders every screen in the login / registration / forgot-password / OTP
-flow to PNGs under tools/previews/, for vision-based UI-consistency review
+Renders every screen of the sign-in window (sign in, create account,
+reset password, and the emailed-code steps) to PNGs under tools/previews/, for vision-based UI-consistency review
 (the auth dialogs are deliberately excluded from the theme, so they are not
 covered by tools/render_preview.py).
 
@@ -71,56 +71,60 @@ def main():
     saved = _snapshot_logging()
     app = _build_app()
 
-    from solarjv_analyzer.auth.login_dialog import (
-        LoginDialog,
-        ForgotPasswordDialog,
-    )
-    from solarjv_analyzer.auth.otp_widget import OtpVerifierWidget, OtpVerifierPopup
+    from solarjv_analyzer.auth.login_dialog import LoginDialog
 
     os.makedirs(PREVIEW_DIR, exist_ok=True)
     shots = []
+    email = "test.student@example.com"
 
-    # 1. Login dialog — login page (default state)
-    dlg = LoginDialog()
-    dlg._grab_path = os.path.join(PREVIEW_DIR, "auth_login.png")
-    _grab(dlg, dlg._grab_path)
-    shots.append("auth_login.png")
+    def shot(dlg, name):
+        _grab(dlg, os.path.join(PREVIEW_DIR, name))
+        shots.append(name)
 
-    # 2. Login dialog — login page with the footer links revealed (the
-    #    Ctrl+Shift+A admin toggle makes "Create account" / "Forgot password?"
-    #    visible; shown here so the flow entry points can be reviewed).
+    # Built with animate=False so every screen is in its settled state.
+    # Steps that would send email or touch the account database are reached
+    # by calling the flow's own step switch directly.
+
+    # 1. Sign in
+    dlg = LoginDialog(animate=False)
+    shot(dlg, "auth_login.png")
+
+    # 2. Sign in, with the Ctrl+Shift+A links shown
     dlg._toggle_admin_controls()
-    _grab(dlg, os.path.join(PREVIEW_DIR, "auth_login_links.png"))
-    shots.append("auth_login_links.png")
+    shot(dlg, "auth_login_links.png")
+
+    # 3. Sign in, wrong password
+    dlg._sign_in.id_field.set_error(True)
+    dlg._sign_in.pw_field.set_error(True)
+    dlg._sign_in.show_error("That University ID and password don't match. "
+                            "Check both and try again.")
+    shot(dlg, "auth_login_error.png")
     dlg.close()
 
-    # 3. Login dialog — registration page (stack index 1)
-    dlg = LoginDialog()
-    dlg.stacked.setCurrentIndex(1)
-    _grab(dlg, os.path.join(PREVIEW_DIR, "auth_register.png"))
-    shots.append("auth_register.png")
+    # 4-5. Create account: details, then the code
+    dlg = LoginDialog(animate=False)
+    dlg._show_registration()
+    shot(dlg, "auth_register.png")
+    reg = dlg._registration
+    reg.code_step.start(email)
+    reg._steps.setCurrentIndex(1)
+    dlg._after_page_change()
+    shot(dlg, "auth_register_code.png")
+    reg.code_step._timer.stop()
     dlg.close()
 
-    # 4. Forgot-password dialog — page 0 (identity + send OTP)
-    fp = ForgotPasswordDialog()
-    _grab(fp, os.path.join(PREVIEW_DIR, "auth_forgot_0.png"))
-    shots.append("auth_forgot_0.png")
-
-    # 5. Forgot-password dialog — page 1 (inline OTP + new password).
-    #    In production the OTP widget is injected only after a successful
-    #    identity check; inject it directly to avoid SMTP.
-    otp_inline = OtpVerifierWidget("test.student@example.com", fp, dark_theme=True)
-    fp._otp_container.addWidget(otp_inline)
-    fp._stack.setCurrentIndex(1)
-    _grab(fp, os.path.join(PREVIEW_DIR, "auth_forgot_1.png"))
-    shots.append("auth_forgot_1.png")
-    fp.close()
-
-    # 6. OTP popup (registration flow)
-    pop = OtpVerifierPopup("test.student@example.com")
-    _grab(pop, os.path.join(PREVIEW_DIR, "auth_otp_popup.png"))
-    shots.append("auth_otp_popup.png")
-    pop.close()
+    # 6-8. Reset password: identity, code, new password
+    dlg = LoginDialog(animate=False)
+    dlg._on_forgot_password()
+    shot(dlg, "auth_forgot_1.png")
+    flow = dlg._reset
+    flow.code_step.start(email)
+    flow._go(1)
+    shot(dlg, "auth_forgot_2.png")
+    flow.code_step._timer.stop()
+    flow._go(2)
+    shot(dlg, "auth_forgot_3.png")
+    dlg.close()
 
     _restore_logging(*saved)
 

@@ -934,9 +934,9 @@ jv_setup_keithley_controller/
 │   ├── auth/
 │   │   ├── database.py                 # SQLite user DB, Argon2id hashing
 │   │   ├── email_service.py            # OTP e-mail; password from the OS vault
-│   │   ├── otp_widget.py               # One-time-code entry
 │   │   ├── session.py                  # SessionManager, per-session log files
-│   │   └── login_dialog.py             # Dark-themed split-screen login UI
+│   │   ├── login_dialog.py             # Sign-in window: sign in, account, reset
+│   │   └── login_widgets.py            # Its glass card, fields and code boxes
 │   ├── gui/
 │   │   ├── jv_analyzer_window.py       # Main window (layout, mode selector, signals)
 │   │   ├── app_controller.py           # Experiment queue, file I/O, run lifecycles
