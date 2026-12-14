@@ -722,3 +722,38 @@ def test_open_shows_the_dialog_when_nothing_runs(window, monkeypatch):
                         lambda self: dialogs.append(self) or 0)
     window.open_experiment()
     assert len(dialogs) == 1
+
+
+# --- each view's own "Open ... Report" (AUDIT A11) ---------------------------
+
+@pytest.mark.parametrize("what,widget", [("spo", "spo_widget"),
+                                         ("mpp", "mpp_widget"),
+                                         ("spc", "spc_widget")])
+def test_a_view_will_not_open_a_report_over_a_live_run(
+        window, app, monkeypatch, what, widget):
+    """Loading a report replaces what the plot shows; mid-run the live curve
+    then kept growing on the loaded data."""
+    window._show_mode(what)
+    warned, dialogs = [], []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a[1]))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *a, **k: dialogs.append(a) or ("", ""))
+    _running(window, monkeypatch, what)
+
+    getattr(window, widget).open_report_button.click()
+
+    assert warned, "Open Report mid-run should warn"
+    assert dialogs == [], "the file dialog opened anyway"
+
+
+@pytest.mark.parametrize("what,widget", [("spo", "spo_widget"),
+                                         ("mpp", "mpp_widget"),
+                                         ("spc", "spc_widget")])
+def test_a_view_opens_a_report_when_nothing_runs(window, monkeypatch, what, widget):
+    window._show_mode(what)
+    dialogs = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName",
+                        lambda *a, **k: dialogs.append(a) or ("", ""))
+    getattr(window, widget).open_report_button.click()
+    assert len(dialogs) == 1

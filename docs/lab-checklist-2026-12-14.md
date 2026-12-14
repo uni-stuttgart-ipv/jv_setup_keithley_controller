@@ -74,10 +74,5 @@ SPC writes its hold (`hold=… A`, compliance) when it starts.
 ## 9. Nothing hides a running hold
 
 - [ ] During a hold, click **JV + MPP**, pick another mode in the drop-down,
-      and press **Open**: each is refused with a warning, and the SPC view and
-      its Abort button stay on screen.
-
-## Avoid until fixed
-
-- The SPC view's own **Open SPC Report…** during a hold (AUDIT A11): it
-  replaces the live curve on screen. The report on disk is not affected.
+      press **Open**, and press **Open SPC Report…**: each is refused with a
+      warning, and the live curve and the Abort button stay on screen.

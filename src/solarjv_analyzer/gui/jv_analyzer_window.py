@@ -1963,6 +1963,17 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
         self._show_mode(target)
 
+    def refuse_if_running(self, action: str) -> bool:
+        """Warn and return True while a measurement is running.
+
+        For the views' own "Open ... Report" buttons, which would replace a
+        live plot mid-run (AUDIT A11). Same rule as `_run_blocking`.
+        """
+        blocked = self._run_blocking(action)
+        if blocked:
+            QtWidgets.QMessageBox.warning(self, *blocked)
+        return bool(blocked)
+
     def _run_blocking(self, action: str) -> "tuple[str, str] | None":
         """(title, message) for a measurement in progress, else None.
 

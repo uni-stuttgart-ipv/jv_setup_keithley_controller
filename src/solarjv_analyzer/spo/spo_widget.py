@@ -479,6 +479,9 @@ class SpoWidget(QtWidgets.QWidget):
         actually live — rather than in the staging directory they pass
         through on the way.
         """
+        refuse = getattr(self.main_window, "refuse_if_running", None)
+        if refuse is not None and refuse("opening a report"):
+            return              # would replace the live plot (AUDIT A11)
         start_dir = os.path.expanduser("~")
         manager = getattr(self.main_window, "dir_manager", None)
         if manager is not None:
