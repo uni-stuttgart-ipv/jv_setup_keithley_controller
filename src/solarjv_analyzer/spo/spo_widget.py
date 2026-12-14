@@ -320,7 +320,7 @@ class SpoParameterTab(QtWidgets.QWidget):
         }
 
     def has_valid_hold_voltage(self) -> bool:
-        """True if the hold-voltage field currently holds a parsable float."""
+        """True if the hold-voltage field currently holds a finite number."""
         return self.vmpp_card.has_valid_voltage()
 
     def set_hold_voltage(self, value: float, source: str = "manual") -> None:

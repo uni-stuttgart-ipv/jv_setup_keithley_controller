@@ -164,22 +164,28 @@ class VmppCard(QtWidgets.QGroupBox):
 
     # -- public API -------------------------------------------------------
     def has_valid_voltage(self) -> bool:
-        """True when the entry holds a parsable number."""
+        """True when the entry holds a finite number.
+
+        Finite, not merely parsable: "nan" and "inf" parse as floats, and a
+        Quick JV on a dead contact (Vmpp blanked to NaN) used to fill "nan",
+        enable Start and send ":SOUR:VOLT nan".
+        """
         try:
-            float(self.vmpp_input.text())      # unit does not affect validity
-            return True
+            # unit does not affect validity
+            return math.isfinite(float(self.vmpp_input.text()))
         except (TypeError, ValueError):
             return False
 
     def voltage(self, default: float = 0.0) -> float:
         """The entered voltage, signed. `default` when the field is unusable."""
-        try:
-            return float(self.vmpp_input.text()) * self._vmpp_factor()
-        except (TypeError, ValueError):
+        if not self.has_valid_voltage():
             return default
+        return float(self.vmpp_input.text()) * self._vmpp_factor()
 
     def set_voltage(self, value: float, source: str = "manual"):
         """Fill the field — from a J-V run's signed Vmpp, say."""
+        if not math.isfinite(float(value)):
+            raise ValueError(f"a hold voltage must be finite, not {value}")
         self._vmpp_source = source
         self.vmpp_input.setText(
             self._format_vmpp(float(value) / self._vmpp_factor()))
@@ -1020,6 +1026,11 @@ class VmppCard(QtWidgets.QGroupBox):
             if self.quantity == "current":
                 self._fill_from_quick_jv_current(metrics, vmpp_v)
                 return
+            if not math.isfinite(vmpp_v):
+                # Blanked by the contact gate: there is no Vmpp to hold.
+                self.quick_jv_result_labels["Vmpp (V)"].setText("—")
+                self._report_no_mpp("hold voltage", "Vmpp")
+                return
             self.quick_jv_result_labels["Vmpp (V)"].setText(f"{vmpp_v:.4f}")
 
             # Highlight the Vmpp value in green
@@ -1043,6 +1054,18 @@ class VmppCard(QtWidgets.QGroupBox):
             QtWidgets.QMessageBox.warning(
                 self, "Quick JV", f"Failed to read Vmpp: {e}"
             )
+
+    def _report_no_mpp(self, setpoint: str, metric: str):
+        """Tell the operator the sweep found nothing to hold; the field keeps
+        whatever it had."""
+        self.quick_jv_status.setText(
+            "No maximum power point: the sweep did not show the cell "
+            f"generating. The {setpoint} was not changed.")
+        QtWidgets.QMessageBox.warning(
+            self, "Quick JV",
+            "The sweep found no maximum power point (no photocurrent above "
+            f"the contact threshold), so there is no {metric} to hold. Check "
+            f"the contact and the light, or enter the {setpoint} by hand.")
 
     def _mark_mpp(self, vmpp_v: float):
         """Place the MPP marker on the measured point nearest Vmpp."""
@@ -1073,15 +1096,7 @@ class VmppCard(QtWidgets.QGroupBox):
             # generated. "nan" parses as a float, so it must not reach the
             # field: it would become the setpoint.
             label.setText("—")
-            self.quick_jv_status.setText(
-                "No maximum power point: the sweep did not show the cell "
-                "generating. The hold current was not changed.")
-            QtWidgets.QMessageBox.warning(
-                self, "Quick JV",
-                "The sweep found no maximum power point (no photocurrent "
-                "above the contact threshold), so there is no Impp to hold. "
-                "Check the contact and the light, or enter the current by "
-                "hand.")
+            self._report_no_mpp("hold current", "Impp")
             return
 
         unit = self._current_unit_for(impp_a)

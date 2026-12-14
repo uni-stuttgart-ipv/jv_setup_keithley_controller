@@ -242,3 +242,49 @@ def test_the_voltage_card_is_unchanged(app, window, no_dialogs):
         assert no_dialogs == []
     finally:
         card.deleteLater()
+
+
+# --- the voltage card must not hold "nan" ------------------------------------
+#
+# float("nan") and float("inf") parse, so a field holding either used to
+# count as a valid voltage. A Quick JV on a dead contact (Vmpp blanked to NaN
+# by the contact gate) filled "nan", showed the Quick JV badge and enabled
+# Start; SPO or MPP would then send ":SOUR:VOLT nan".
+
+@pytest.fixture
+def vcard(app, window):
+    c = VmppCard(window, channel_provider=lambda: CHANNEL)
+    yield c
+    c.deleteLater()
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "-inf", "NaN"])
+def test_a_non_finite_voltage_is_invalid(vcard, text):
+    seen = []
+    vcard.voltage_ready.connect(seen.append)
+    vcard.vmpp_input.setText("-0.72")
+    vcard.vmpp_input.setText(text)
+
+    assert vcard.has_valid_voltage() is False
+    assert seen[-1] is False, "Start must be disabled"
+    assert vcard.voltage(default=0.0) == 0.0
+    assert vcard.vmpp_badge.text() == "No Vmpp"
+
+
+def test_a_blanked_vmpp_is_not_filled(vcard, no_dialogs):
+    vcard.quick_jv_mode_button.click()
+    vcard.vmpp_input.setText("-0.72")
+
+    finish_quick_jv(vcard, Vmpp=float("nan"), Impp=float("nan"))
+
+    assert vcard.vmpp_input.text() == "-0.72", "the old entry is kept"
+    assert vcard.vmpp_badge.text() == "Manual"
+    assert vcard.quick_jv_result_labels["Vmpp (V)"].text() == "—"
+    assert "no maximum power point" in vcard.quick_jv_status.text().lower()
+    assert no_dialogs, "the operator is told"
+
+
+def test_set_voltage_refuses_a_non_finite_value(vcard):
+    with pytest.raises(ValueError):
+        vcard.set_voltage(float("nan"))
+    assert vcard.vmpp_input.text() == ""

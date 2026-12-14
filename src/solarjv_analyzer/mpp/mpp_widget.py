@@ -123,7 +123,7 @@ class MppParameterTab(QtWidgets.QWidget):
 
     # -- validation -------------------------------------------------------
     def has_valid_start_voltage(self) -> bool:
-        """True when the card holds a parsable start voltage."""
+        """True when the card holds a finite start voltage."""
         return self.vmpp_card.has_valid_voltage()
 
     def set_start_voltage(self, voltage: float, source: str = "manual"):
