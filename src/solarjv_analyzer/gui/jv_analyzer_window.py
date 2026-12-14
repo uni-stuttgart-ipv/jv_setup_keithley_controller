@@ -1935,6 +1935,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self._revert_mode_button()
             return
 
+        other_run = self._non_jv_run_in_progress()
+        if other_run:
+            QtWidgets.QMessageBox.warning(
+                self, f"{other_run} Running",
+                f"{other_run} is currently running.\n\n"
+                "Please wait for it to finish, or abort it, before switching modes."
+            )
+            self._revert_mode_button()
+            return
+
         if self._jv_is_busy():
             QtWidgets.QMessageBox.warning(
                 self, "JV Measurement Active",
@@ -1945,6 +1955,22 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             return
 
         self._show_mode(target)
+
+    def _non_jv_run_in_progress(self) -> "str | None":
+        """Name of a running MPP measurement or Quick JV, else None.
+
+        Switching view hides the running mode's Abort button while the source
+        is on, so these must block the switch like SPO and J-V do. A Quick JV
+        is not a pymeasure sweep, so `_jv_is_busy` never sees it; it is found
+        through the card that runs it, whichever mode that card belongs to.
+        """
+        if getattr(self.controller, 'mpp_running', False):
+            return "MPP Tracking"
+        from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
+        if any(getattr(card, '_quick_jv_running', False)
+               for card in self.findChildren(VmppCard)):
+            return "Quick JV"
+        return None
 
     def _revert_mode_button(self):
         """Put the toggle back to the mode we are actually still in.

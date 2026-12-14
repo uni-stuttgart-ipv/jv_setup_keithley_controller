@@ -221,6 +221,51 @@ def test_switching_is_refused_while_jv_is_busy(window, app, monkeypatch):
     assert window.jv_mode_button.isChecked()
 
 
+def test_switching_is_refused_while_mpp_runs(window, app, monkeypatch):
+    """Only SPO and a running J-V sweep used to block the switch, so the
+    operator could leave the MPP view mid-run and lose sight of its Abort
+    button while the source was on (same class as AUDIT A6)."""
+    window._show_mode("mpp")
+    app.processEvents()
+    window.mpp_mode_button.setChecked(True)
+
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(window.controller, "mpp_running", True, raising=False)
+
+    window._on_mode_button_clicked(window.jv_mode_button)
+    app.processEvents()
+
+    assert warned, "switching mid-MPP should warn"
+    assert not window.mpp_display.isHidden()
+    assert window.mpp_mode_button.isChecked()
+
+
+@pytest.mark.parametrize("mode, tab", [("spo", "spo_param_tab"),
+                                       ("mpp", "mpp_param_tab")])
+def test_switching_is_refused_while_a_quick_jv_runs(window, app, monkeypatch,
+                                                    mode, tab):
+    """A Quick JV drives the Keithley from the SPO or MPP card. It is not a
+    pymeasure sweep, so the J-V guard never saw it."""
+    window._show_mode(mode)
+    app.processEvents()
+    window.MODE_SPECS[mode].button.setChecked(True)
+
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a))
+    card = getattr(window, tab).vmpp_card
+    monkeypatch.setattr(card, "_quick_jv_running", True)
+
+    window._on_mode_button_clicked(window.jv_mode_button)
+    app.processEvents()
+
+    assert warned, "switching mid-Quick JV should warn"
+    assert window._active_mode == mode
+    assert window.MODE_SPECS[mode].button.isChecked()
+
+
 def test_a_permitted_switch_actually_switches(window, app, monkeypatch):
     """The guards must not refuse when nothing is running."""
     window._show_jv_mode()
