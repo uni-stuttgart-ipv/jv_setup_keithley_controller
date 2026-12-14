@@ -315,3 +315,42 @@ def test_no_hardcoded_colours(name):
     with open(os.path.join(AUTH_DIR, name), encoding="utf-8") as fh:
         source = fh.read()
     assert re.findall(r"#[0-9a-fA-F]{6}\b", source) == []
+
+
+# -- fonts ------------------------------------------------------------------
+
+def test_bundled_fonts_are_found(app):
+    from solarjv_analyzer.gui.theme import fonts
+    fonts.load_design_fonts()
+    assert fonts.login_display_family() == "Bricolage Grotesque"
+    assert fonts.login_body_family() == "IBM Plex Sans"
+
+
+def test_windows_legacy_weight_names_are_asked_for_directly(monkeypatch):
+    """Qt 5 on Windows lists 'IBM Plex Sans Medm' as its own family; asking
+    for 'IBM Plex Sans' at Medium there would fake the weight."""
+    from PyQt5 import QtGui
+    from solarjv_analyzer.gui.theme import fonts
+    monkeypatch.setattr(fonts, "_available_families",
+                        {"IBM Plex Sans", "IBM Plex Sans Medm"})
+    assert fonts.weighted_family("IBM Plex Sans", QtGui.QFont.Medium) == \
+        ("IBM Plex Sans Medm", QtGui.QFont.Normal)
+    # No legacy name listed (macOS): unchanged.
+    assert fonts.weighted_family("IBM Plex Sans", QtGui.QFont.DemiBold) == \
+        ("IBM Plex Sans", QtGui.QFont.DemiBold)
+
+
+# -- the card's header ------------------------------------------------------
+
+def test_card_has_no_logo_or_app_name(dlg):
+    """The ipv artwork in the photograph already names the app, so the card
+    starts with its heading; flow pages add only 'Back to sign in'."""
+    pages = [dlg._sign_in, dlg._registration.details, dlg._registration.code_step,
+             dlg._reset.identity, dlg._reset.new_password]
+    for page in pages:
+        labels = page.findChildren(QtWidgets.QLabel)
+        assert not any(lbl.pixmap() is not None and not lbl.pixmap().isNull()
+                       for lbl in labels)
+        assert "JV Analyzer" not in [lbl.text() for lbl in labels]
+    first = dlg._sign_in.rows()[0].findChild(QtWidgets.QLabel)
+    assert first is dlg._sign_in.title

@@ -7,10 +7,12 @@ loaded automatically at startup (gui/calibration_style.py):
 - Inter        (body text) - SIL OFL 1.1 - https://github.com/rsms/inter
 - JetBrains Mono (data)    - SIL OFL 1.1 - https://github.com/JetBrains/JetBrainsMono
 
-The sign-in window also uses, if present:
+The sign-in window uses these, bundled here with their licences
+(*-OFL.txt), static weights only because Qt 5 cannot select weights from a
+variable font:
 
-- Bricolage Grotesque (headings) - SIL OFL 1.1 - https://github.com/ateliertriay/bricolage
-- IBM Plex Sans (text)          - SIL OFL 1.1 - https://github.com/IBM/plex
+- Bricolage Grotesque SemiBold, Bold (headings) - SIL OFL 1.1 - https://github.com/ateliertriay/bricolage
+- IBM Plex Sans Regular, Medium, SemiBold (text) - SIL OFL 1.1 - https://github.com/IBM/plex
 
 Any .ttf/.otf placed in this folder is registered. Without them the UI
 falls back to Segoe UI / Consolas - layout is unaffected.

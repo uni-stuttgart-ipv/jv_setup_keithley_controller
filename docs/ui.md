@@ -65,8 +65,10 @@ Layout spacing uses the `SPACING_XS/SM/MD/LG` tokens, not hardcoded pixels.
   `tools/render_auth_previews.py` and `tests/auth/test_login_dialog.py` use it.
 - Esc inside a flow goes back to sign-in. Only Esc on the sign-in page closes
   the window, which exits the app.
-- Fonts: Bricolage Grotesque for headings and IBM Plex Sans for text, if
-  their files are in `resources/fonts/`; otherwise the system sans.
+- Fonts: Bricolage Grotesque for headings and IBM Plex Sans for text, bundled
+  in `resources/fonts/` as static weights (Qt 5 cannot pick weights from a
+  variable font). Windows lists each weight under a legacy family name;
+  `fonts.weighted_family()` asks for that name, or the weight would be faked.
 
 ## Shared-widget rule
 

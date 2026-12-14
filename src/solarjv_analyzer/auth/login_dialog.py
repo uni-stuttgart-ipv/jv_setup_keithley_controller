@@ -21,7 +21,7 @@ from ..gui.theme import tokens as T
 from .database import register_user, authenticate_user, reset_password
 from .session import SessionManager
 from .login_widgets import (
-    BrandRow, ChecksLine, GlassCard, LinkButton, LoginButton, LoginField,
+    ChecksLine, GlassCard, LinkButton, LoginButton, LoginField,
     LoginScene, NoticeBanner, OtpBoxes, PageStack, StatusChip, StepBar,
     card_of, font, later, rgba, soon, subtitle_label, title_label,
 )
@@ -42,7 +42,6 @@ if not os.path.exists(_IMAGE_PATH):
     _IMAGE_PATH = os.path.join(
         os.path.dirname(os.path.dirname(_PACKAGE_ROOT)), "Login.png"
     )
-_ICON_PATH = os.path.join(_PACKAGE_ROOT, "resources", "app_icon.ico")
 
 WINDOW_SIZE = (1024, 576)     # 16:9, the photograph's own shape
 CARD_WIDTH = 372
@@ -128,6 +127,17 @@ def _pair(left, right):
     return row
 
 
+def _top_right(widget):
+    """The card's top line on flow pages: just the way back, on the right.
+    No logo or name: the ipv artwork in the photograph carries them."""
+    row = QtWidgets.QWidget()
+    box = QtWidgets.QHBoxLayout(row)
+    box.setContentsMargins(0, 0, 0, 0)
+    box.addStretch(1)
+    box.addWidget(widget)
+    return row
+
+
 def _back_link():
     return LinkButton("Back to sign in", kind="muted", px=12)
 
@@ -140,8 +150,7 @@ class _SignInPage(_Step):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.add(BrandRow(_ICON_PATH))
-        self.title = self.add(title_label(greeting()), 20)
+        self.title = self.add(title_label(greeting()))
         self.add(subtitle_label("Sign in to start a measurement."), 7)
         self.notice = self.add(NoticeBanner(), 16)
         self.set_row_visible(self.notice, False)
@@ -202,7 +211,7 @@ class CodeStep(_Step):
     def __init__(self, step, total, parent=None):
         super().__init__(parent)
         self.back_link = _back_link()
-        self.add(BrandRow(_ICON_PATH, self.back_link))
+        self.add(_top_right(self.back_link))
         self.add(StepBar(step, total), 18)
         self.add(title_label("Check your email"), 14)
         self.sent_to = self.add(subtitle_label(""), 7)
@@ -374,8 +383,8 @@ class _RegistrationDetails(_Step):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.back_link = _back_link()
-        self.add(BrandRow(_ICON_PATH, self.back_link))
-        self.add(StepBar(1, 2), 18)
+        self.add(_top_right(self.back_link))
+        self.add(StepBar(1, 2), 14)
         self.add(title_label("Create your account"), 14)
         self.add(subtitle_label("Your University ID is written into every report."), 7)
         self.first_field = LoginField("First name")
@@ -645,8 +654,8 @@ class _ResetIdentity(_Step):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.back_link = _back_link()
-        self.add(BrandRow(_ICON_PATH, self.back_link))
-        self.add(StepBar(1, 3), 18)
+        self.add(_top_right(self.back_link))
+        self.add(StepBar(1, 3), 14)
         self.add(title_label("Reset your password"), 14)
         self.add(subtitle_label("Enter your University ID and the email on your "
                                 "account. We'll send you a code."), 7)
@@ -680,8 +689,8 @@ class _ResetNewPassword(_Step):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.back_link = _back_link()
-        self.add(BrandRow(_ICON_PATH, self.back_link))
-        self.add(StepBar(3, 3), 18)
+        self.add(_top_right(self.back_link))
+        self.add(StepBar(3, 3), 14)
         self.add(title_label("Set a new password"), 14)
         self.add(StatusChip("Email verified"), 14)
         self.new_field = self.add(LoginField("New password", password=True), 14)

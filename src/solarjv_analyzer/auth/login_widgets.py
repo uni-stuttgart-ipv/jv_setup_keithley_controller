@@ -26,7 +26,9 @@ import random
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..gui.theme import tokens as T
-from ..gui.theme.fonts import login_body_family, login_display_family
+from ..gui.theme.fonts import (
+    login_body_family, login_display_family, weighted_family,
+)
 
 NORMAL = QtGui.QFont.Normal
 MEDIUM = QtGui.QFont.Medium
@@ -62,7 +64,9 @@ def mix(a, b, k):
 
 
 def font(px, weight=NORMAL, display=False, spacing=None):
-    f = QtGui.QFont(login_display_family() if display else login_body_family())
+    family, weight = weighted_family(
+        login_display_family() if display else login_body_family(), weight)
+    f = QtGui.QFont(family)
     f.setPixelSize(px)
     f.setWeight(weight)
     if spacing is not None:
@@ -715,29 +719,6 @@ class LinkButton(QtWidgets.QPushButton):
             "QPushButton:disabled { color: %s; }"
             % (base, hover, rgba(T.LOGIN_TEXT_MUTED, 0.6))
         )
-
-
-class BrandRow(QtWidgets.QWidget):
-    """App icon and name, with an optional link on the right."""
-
-    def __init__(self, icon_path, trailing=None, parent=None):
-        super().__init__(parent)
-        row = QtWidgets.QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
-        icon = QtWidgets.QLabel()
-        icon.setFixedSize(28, 28)
-        if icon_path and os.path.exists(icon_path):
-            icon.setPixmap(QtGui.QIcon(icon_path).pixmap(28, 28))
-            icon.setScaledContents(True)
-        row.addWidget(icon)
-        name = QtWidgets.QLabel("JV Analyzer")
-        name.setFont(font(15, DEMI, display=True))
-        name.setStyleSheet("color: %s; background: transparent;" % T.LOGIN_TEXT)
-        row.addWidget(name)
-        row.addStretch(1)
-        if trailing is not None:
-            row.addWidget(trailing)
 
 
 class NoticeBanner(QtWidgets.QFrame):
