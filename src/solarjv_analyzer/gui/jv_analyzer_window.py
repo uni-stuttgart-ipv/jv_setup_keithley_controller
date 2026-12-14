@@ -1060,22 +1060,15 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         Returns (display, log_panel, tab_bar, stack).
         """
         display = QtWidgets.QWidget()
+        display.save_plot_button = (
+            None if plot is None else self._add_save_button(graph, plot, folder))
         layout = QtWidgets.QVBoxLayout(display)
         layout.setContentsMargins(0, 0, 0, 0)
         log_panel = LogPanel()
         stack = QtWidgets.QStackedWidget()
 
-        save = None
-        if plot is not None:
-            save = QtWidgets.QPushButton("Save Plot as PNG")
-            save.setObjectName("SavePlotButton")      # styled as the J-V one
-            save.clicked.connect(lambda: self._save_plot_png(plot, folder))
-        display.save_plot_button = save
-
         def show_page(index):
             stack.setCurrentIndex(index)
-            if save is not None:
-                save.setVisible(index == 0)   # nothing to save on the log
             if index == 1:
                 log_panel.mark_seen()
 
@@ -1084,9 +1077,22 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         stack.addWidget(graph)        # page 0
         stack.addWidget(log_panel)    # page 1
         layout.addWidget(stack, stretch=1)
-        if save is not None:
-            layout.addWidget(save)
         return display, log_panel, tab_bar, stack
+
+    def _add_save_button(self, graph, plot, folder):
+        """Put a "Save Plot as PNG" button just below `plot`, as in the J-V
+        view: right after the item of `graph`'s layout that holds the plot
+        (its card), so it comes before Live Metrics. Being inside `graph`, it
+        is hidden with the plot when the Log page is shown."""
+        button = QtWidgets.QPushButton("Save Plot as PNG")
+        button.setObjectName("SavePlotButton")        # styled as the J-V one
+        button.clicked.connect(lambda: self._save_plot_png(plot, folder))
+        layout = graph.layout()
+        holder = plot
+        while holder.parentWidget() is not graph:
+            holder = holder.parentWidget()
+        layout.insertWidget(layout.indexOf(holder) + 1, button)
+        return button
 
     def _on_jv_graph_tab_changed(self, index: int):
         self.jv_graph_stack.setCurrentIndex(index)

@@ -307,11 +307,13 @@ def test_the_display_is_laid_out_like_the_spo_one(window):
     assert "Live Metrics" in _group_titles(spo), "SPO's card was renamed"
 
     layout = mpp.layout()
-    assert layout.count() == 2, "expected exactly a plot card and a metrics card"
-    # The plot absorbs the extra height; the metrics card does not. Without
-    # this the plot grew to fill the panel and the readouts were a sliver.
-    assert layout.stretch(0) == 1
-    assert layout.stretch(1) == 0
+    # Plot card, its Save Plot as PNG button (added by the window, just
+    # below the plot as in the J-V view), then the metrics card.
+    assert layout.count() == 3, "expected plot card, save button, metrics card"
+    assert layout.itemAt(1).widget() is window.mpp_display.save_plot_button
+    # The plot absorbs the extra height; the rest does not. Without this the
+    # plot grew to fill the panel and the readouts were a sliver.
+    assert [layout.stretch(i) for i in range(3)] == [1, 0, 0]
     assert layout.contentsMargins() == spo.layout().contentsMargins()
     assert layout.spacing() == spo.layout().spacing()
 

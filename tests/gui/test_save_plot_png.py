@@ -109,6 +109,29 @@ def test_each_view_has_the_same_save_button(window, key, display, tabs, plot, fo
 
 @pytest.mark.parametrize("key,display,tabs,plot,folder", VIEWS,
                          ids=[v[0] for v in VIEWS])
+def test_the_button_sits_just_below_the_plot(window, key, display, tabs, plot, folder):
+    """As in the J-V view: plot, then the button, then the next section
+    (here Live Metrics) -- not at the bottom of the whole view."""
+    show(window, key)
+    button = getattr(window, display).save_plot_button
+    canvas = plot(window)
+
+    def box(widget):
+        top = widget.mapTo(window, widget.rect().topLeft()).y()
+        return top, top + widget.height()
+
+    card = canvas.parentWidget()
+    view = card.parentWidget()
+    below = [w for w in view.findChildren(QtWidgets.QGroupBox)
+             if w.parentWidget() is view and w is not card]
+    assert below, "expected the Live Metrics card under the plot"
+    assert box(card)[1] <= box(button)[0], "button is not below the plot"
+    assert all(box(button)[1] <= box(w)[0] for w in below), \
+        "something sits between the plot and its button"
+
+
+@pytest.mark.parametrize("key,display,tabs,plot,folder", VIEWS,
+                         ids=[v[0] for v in VIEWS])
 def test_each_view_saves_its_own_plot_in_its_own_folder(
         window, dialog, tmp_path, monkeypatch, key, display, tabs, plot, folder):
     make_mode_folders(window)
