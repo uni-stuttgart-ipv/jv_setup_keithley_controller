@@ -1936,35 +1936,35 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self._sync_mode_selector()
             return
 
-        if getattr(self.controller, 'spo_running', False):
-            QtWidgets.QMessageBox.warning(
-                self, "SPO Running",
-                "An SPO measurement is currently running.\n\n"
-                "Please abort it before switching modes."
-            )
-            self._sync_mode_selector()
-            return
-
-        other_run = self._non_jv_run_in_progress()
-        if other_run:
-            QtWidgets.QMessageBox.warning(
-                self, f"{other_run} Running",
-                f"{other_run} is currently running.\n\n"
-                "Please wait for it to finish, or abort it, before switching modes."
-            )
-            self._sync_mode_selector()
-            return
-
-        if self._jv_is_busy():
-            QtWidgets.QMessageBox.warning(
-                self, "JV Measurement Active",
-                "A JV measurement is currently queued or running.\n\n"
-                "Please wait for it to finish, or abort it, before switching modes."
-            )
+        blocked = self._run_blocking("switching modes")
+        if blocked:
+            QtWidgets.QMessageBox.warning(self, *blocked)
             self._sync_mode_selector()
             return
 
         self._show_mode(target)
+
+    def _run_blocking(self, action: str) -> "tuple[str, str] | None":
+        """(title, message) for a measurement in progress, else None.
+
+        Anything that changes what is on screen would hide that run's Abort
+        button while the source is on, so it is refused while this returns a
+        reason. `action` completes the message ("... before `action`.").
+        """
+        if getattr(self.controller, 'spo_running', False):
+            return ("SPO Running",
+                    "An SPO measurement is currently running.\n\n"
+                    f"Please abort it before {action}.")
+        other_run = self._non_jv_run_in_progress()
+        if other_run:
+            return (f"{other_run} Running",
+                    f"{other_run} is currently running.\n\n"
+                    f"Please wait for it to finish, or abort it, before {action}.")
+        if self._jv_is_busy():
+            return ("JV Measurement Active",
+                    "A JV measurement is currently queued or running.\n\n"
+                    f"Please wait for it to finish, or abort it, before {action}.")
+        return None
 
     def _non_jv_run_in_progress(self) -> "str | None":
         """Name of a running MPP measurement or Quick JV, else None.
