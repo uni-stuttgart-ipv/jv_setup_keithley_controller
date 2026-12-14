@@ -66,6 +66,15 @@ except ImportError:
     MppParameterTab = None
     MPP_AVAILABLE = False
 
+# SPC is optional in the same way. It builds and wires itself into the
+# window (spc/spc_install.py); the window only asks `controller.spc_running`.
+try:
+    from solarjv_analyzer.spc import spc_install
+    SPC_AVAILABLE = True
+except ImportError:
+    spc_install = None
+    SPC_AVAILABLE = False
+
 logger = logging.getLogger(__name__)
 
 
@@ -615,6 +624,11 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             "mpp", "MPP Tracking", "MPP", "Follows the maximum power point over time")
         self.mode_selector.add_mode(
             "spo", "SPO", "SPO", "Holds Vmpp, logs current and power")
+        self.mode_selector.add_mode(
+            "spc", "SPC", "SPC", "Holds Impp, logs voltage and power")
+        if not SPC_AVAILABLE:
+            self.mode_selector.set_mode_enabled(
+                "spc", False, "SPC module is not installed.")
         advanced_layout.addWidget(self.mode_selector)
 
         # Existing parameter tabs with their own Instrument/Analysis instances
@@ -1029,7 +1043,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         """
         return [panel for panel in (getattr(self, name, None) for name in
                                     ("log_panel", "jv_log_panel",
-                                     "spo_log_panel", "mpp_log_panel"))
+                                     "spo_log_panel", "mpp_log_panel",
+                                     "spc_log_panel"))
                 if panel is not None]
 
     def _wrap_in_plot_log(self, graph):
@@ -1464,6 +1479,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             ):
                 return
 
+        spc = getattr(self.controller, 'spc', None)
+        if spc is not None and spc.running:
+            if not self._ask_yes_no(
+                "SPC Running",
+                "An SPC measurement is currently running.\n\n"
+                "Logging out will abort it and save the partial data. Continue?"
+            ):
+                return
+            spc.abort()
+
         # Guard running JV queue or Quick JV.
         #
         # `is_busy` is True during an MPP phase as well, and the branch below
@@ -1475,6 +1500,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             getattr(self.controller, 'is_busy', False)
             and not getattr(self.controller, 'spo_running', False)
             and not getattr(self.controller, 'mpp_running', False)
+            and not getattr(self.controller, 'spc_running', False)
         )
         quick_jv_running = (
             hasattr(self, 'spo_param_tab')
@@ -1598,6 +1624,14 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             if mpp_worker is not None:
                 mpp_worker.wait(15000)
 
+        # 1c. SPC: abort and join, for the same reason.
+        spc = getattr(self.controller, 'spc', None)
+        if spc is not None and spc.running:
+            logger.info("Aborting SPC run before close...")
+            spc.abort()
+            if spc.worker is not None:
+                spc.worker.wait(15000)
+
         # 3. Abort any running Quick JV — join it too (same teardown race).
         #
         # BOTH cards, not just SPO's. Once MPP got its own Hold Voltage card
@@ -1605,7 +1639,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # stopped, so a sweep started from the MPP tab survived the close.
         # Reached through the card itself: both tabs own one, and that is
         # where the sweep state actually lives now.
-        for tab_name in ('spo_param_tab', 'mpp_param_tab'):
+        for tab_name in ('spo_param_tab', 'mpp_param_tab', 'spc_param_tab'):
             tab = getattr(self, tab_name, None)
             card = getattr(tab, 'vmpp_card', None) if tab is not None else None
             if card is None or not getattr(card, '_quick_jv_running', False):
@@ -1859,7 +1893,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         view is safe; the run control repaints itself for the new view.
         """
         if (getattr(self.controller, 'spo_running', False)
-                or getattr(self.controller, 'mpp_running', False)):
+                or getattr(self.controller, 'mpp_running', False)
+                or getattr(self.controller, 'spc_running', False)):
             return False
         manager = getattr(self.controller, 'manager', None)
         try:
@@ -1919,6 +1954,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         """
         if getattr(self.controller, 'mpp_running', False):
             return "MPP Tracking"
+        if getattr(self.controller, 'spc_running', False):
+            return "SPC"
         from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
         if any(getattr(card, '_quick_jv_running', False)
                for card in self.findChildren(VmppCard)):
@@ -2081,6 +2118,10 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self._on_mpp_start_voltage_ready(
                 self.mpp_param_tab.has_valid_start_voltage())
 
+        spc = getattr(getattr(self, 'controller', None), 'spc', None)
+        if spc is not None:
+            spc.refresh_start()       # repaints its own button
+
         # Force Qt to repaint buttons so :disabled / :enabled CSS takes effect
         buttons = [self.queue_button, self.spo_start_button,
                    self.combined_run_button]
@@ -2138,6 +2179,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self.spo_start_button.clicked.connect(self.controller.start_spo)
             self.spo_abort_button.clicked.connect(self.controller.abort_spo)
             self.spo_widget.vmpp_ready.connect(self._on_spo_vmpp_ready)
+        if SPC_AVAILABLE:
+            spc_install.install(self)
 
     def _connect_nplc_preview_signals(self):
         """Connect parameter signals for NPLC preview calculation."""
@@ -2604,6 +2647,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # Advanced: the JV pair and the SPO pair swap by visibility.
         if self._active_mode == "spo":
             return self.spo_start_button, self.spo_abort_button
+        if self._active_mode == "spc":
+            return self.spc_start_button, self.spc_abort_button
         return self.queue_button, self.abort_button
 
     def in_combined_view(self) -> bool:

@@ -601,10 +601,20 @@ class SpoWidget(QtWidgets.QWidget):
 
         Raises:
             ValueError: if the file has no time-series section, i.e. it is
-                not an SPO report.
+                not an SPO report, or if it is an SPC report.
         """
         with open(path, "r", encoding="utf-8") as handle:
             lines = handle.read().splitlines()
+
+        # An SPC (constant-current) report has the same blocks, and its
+        # column 3 is power too, so it would draw here as if it were SPO.
+        # Its `Hold Current (A)` parameter tells them apart. Checked by text
+        # so SPO does not depend on the optional spc package.
+        tag = "[[ EXPERIMENTAL PARAMETERS ]]"
+        if tag in lines and lines.index(tag) + 1 < len(lines):
+            names = lines[lines.index(tag) + 1].split(",")
+            if "Hold Current (A)" in (n.strip() for n in names):
+                raise ValueError("an SPC report, not SPO")
 
         label = "[[ TIME SERIES DATA ]]"
         if label not in lines:

@@ -25,7 +25,7 @@ from solarjv_analyzer import config
 # Must stay in step with `utils.directory_manager.MODE_FOLDERS`: this tuple
 # decides which store folder a staged file belongs to, and a mode missing here
 # silently falls back to "JV", filing the data under the wrong measurement.
-MODES = ("Calibration", "JV", "MPP", "SPO")
+MODES = ("Calibration", "JV", "MPP", "SPO", "SPC")
 
 # The J-V mode folder used to be called "Main". Files staged by an older build
 # — or sitting in staging across an upgrade — must still publish somewhere

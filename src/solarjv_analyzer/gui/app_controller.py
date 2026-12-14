@@ -136,6 +136,9 @@ class AppController:
         self._spo_procedure = None
 
         self.mpp_running = False
+        # The SPC run, when the spc package is installed (spc/spc_install.py
+        # sets it). Every shared guard reads it through `spc_running`.
+        self.spc = None
         self._mpp_worker = None
         self._mpp_procedure = None
         self._spo_times = []
@@ -215,6 +218,10 @@ class AppController:
         except Exception as exc:                       # noqa: BLE001
             logger.debug(f"Idle watchdog skipped: {exc}")
 
+    @property
+    def spc_running(self) -> bool:
+        return self.spc is not None and self.spc.running
+
     def _second_phase_running(self) -> bool:
         """True while SPO or MPP is measuring — standalone or inside a
         combined run.
@@ -233,7 +240,9 @@ class AppController:
         report, so there is a window where the flag is down and the thread is
         not yet finished.
         """
-        if self.spo_running or self.mpp_running:
+        if self.spo_running or self.mpp_running or self.spc_running:
+            return True
+        if self.spc is not None and self.spc.is_worker_running():
             return True
         for attribute in ("_spo_worker", "_mpp_worker"):
             worker = getattr(self, attribute, None)
@@ -703,6 +712,10 @@ class AppController:
                 # it to the SPO view instead, which owns that axis pair and
                 # the matching metrics card. Detection is by content, not by
                 # filename, because both kinds are plain .csv.
+                # SPC first: its report has SPO's blocks, so content
+                # decides, by its Hold Current parameter.
+                if self.spc is not None and self.spc.load_report(filename):
+                    continue
                 if self._load_spo_report(filename):
                     continue
                 experiments, _, channels = self._parse_and_load_file(filename)
@@ -1344,6 +1357,9 @@ class AppController:
             # would press, and it is the one button that used to return the
             # window to idle while the tracker was still running.
             detail = "An MPP measurement is still running."
+            remedy = "Abort it first."
+        elif self.spc_running:
+            detail = "An SPC measurement is still running."
             remedy = "Abort it first."
         else:
             detail = ("A J-V queue is paused: sweeps from the last run are "

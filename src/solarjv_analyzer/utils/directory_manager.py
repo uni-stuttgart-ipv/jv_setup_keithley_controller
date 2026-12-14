@@ -18,7 +18,7 @@ from PyQt5 import QtWidgets, QtCore
 logger = logging.getLogger(__name__)
 
 
-MODE_FOLDERS = ("Calibration", "JV", "MPP", "SPO")
+MODE_FOLDERS = ("Calibration", "JV", "MPP", "SPO", "SPC")
 
 
 def ensure_day_folders(username: str = None) -> list:

@@ -1,0 +1,108 @@
+"""SPC on the instrument: hold a current, measure the voltage.
+
+Built on SpoProcedure's hooks, so the run itself -- reset, sense mode,
+pre-conditioning, timing, retry, journal, abort, MUX -- is SPO's, already
+proven on the rig. Only what is sourced, measured and recorded differs.
+"""
+
+from pymeasure.experiment.parameters import (
+    BooleanParameter, FloatParameter, IntegerParameter)
+
+from solarjv_analyzer.spc.spc_analysis import COMPLIANCE
+from solarjv_analyzer.spc.spc_report import SpcReport
+from solarjv_analyzer.spo.spo_procedure import SpoProcedure
+
+# A reading within 1 % of the voltage limit is the instrument's ceiling, not
+# the cell's voltage -- the same 0.99 rule the J-V sweep uses for current.
+COMPLIANCE_FRACTION = 0.99
+
+
+class SpcProcedure(SpoProcedure):
+    """Hold `hold_current` (signed, A) and log voltage, current and power.
+
+    The sign is decided before this point (the setpoint card, from the
+    architecture) and is sent exactly as given: never abs()-ed here.
+    """
+
+    MODE_NAME = "SPC"
+    REPORT_CLASS = SpcReport
+    DATA_COLUMNS = SpoProcedure.DATA_COLUMNS + ["Status"]
+
+    hold_current = FloatParameter("Hold Current", units="A", default=0.0)
+    compliance_voltage = FloatParameter("Compliance Voltage", units="V", default=21.0)
+    source_range_auto = BooleanParameter("Source Range Auto", default=True)
+    source_range = FloatParameter("Source Range", units="A", default=0.01)
+    measure_range_auto = BooleanParameter("Measure Range Auto", default=True)
+    measure_range = FloatParameter("Measure Range", units="V", default=2.0)
+    averages = IntegerParameter("Averages per Sample", default=1)
+    preconditioning_time = FloatParameter("Pre-conditioning Time", units="s", default=0.0)
+
+    def _configure_source(self):
+        self._write(":SOUR:FUNC CURR", "Source function")
+        self._write(":SOUR:CURR:MODE FIX", "Fixed current mode")
+        if self.source_range_auto:
+            self._write(":SOUR:CURR:RANG:AUTO ON", "Source range auto")
+        else:
+            self._write(f":SOUR:CURR:RANG {float(self.source_range)}", "Source range")
+        self._write(f":SOUR:CURR {float(self.hold_current)}", "Hold current")
+        self._write(":SENS:FUNC 'VOLT'", "Measure voltage")
+
+    def _configure_measurement(self):
+        self._write(f":SENS:VOLT:PROT {float(self.compliance_voltage)}", "Compliance")
+        self._write(f":SENS:VOLT:NPLC {float(self.nplc):.3f}", "NPLC")
+        if self.measure_range_auto:
+            self._write(":SENS:VOLT:RANG:AUTO ON", "Measure range auto")
+        else:
+            self._write(f":SENS:VOLT:RANG {float(self.measure_range)}", "Measure range")
+
+    def _measure_point(self):
+        """Mean of `averages` readings."""
+        count = max(1, int(self.averages))
+        readings = [super(SpcProcedure, self)._measure_point() for _ in range(count)]
+        return (sum(v for v, _ in readings) / count,
+                sum(i for _, i in readings) / count)
+
+    def _voltage_limit(self) -> float:
+        """The highest voltage the instrument can report: the compliance,
+        or a fixed measure range below it."""
+        limit = abs(float(self.compliance_voltage))
+        if not self.measure_range_auto:
+            limit = min(limit, abs(float(self.measure_range)))
+        return limit
+
+    def _log_sample(self, channel, elapsed, voltage, current, power):
+        at_limit = abs(voltage) >= COMPLIANCE_FRACTION * self._voltage_limit()
+        status = COMPLIANCE if at_limit else "OK"
+        self.emit('results', {
+            "Channel": channel,
+            "Time (s)": round(elapsed, 3),
+            "Voltage (V)": voltage,
+            "Current (A)": current,
+            "Power (W)": power,
+            "Status": status,
+        })
+        self._report.write_row(elapsed, voltage, current, power, status)
+
+    def _describe_hold(self) -> str:
+        return (f"hold={float(self.hold_current):+.6g} A ({self.architecture}), "
+                f"compliance={float(self.compliance_voltage):g} V")
+
+    def _report_parameters(self, channel: int) -> dict:
+        def range_value(auto, value):
+            return "Auto" if auto else float(value)
+        return {
+            # First: it is the marker that makes this file an SPC report.
+            "Hold Current": (float(self.hold_current), "A"),
+            "Architecture": (self.architecture, ""),
+            "Compliance Voltage": (float(self.compliance_voltage), "V"),
+            "Source Range": (range_value(self.source_range_auto, self.source_range), "A"),
+            "Measure Range": (range_value(self.measure_range_auto, self.measure_range), "V"),
+            "Averages per Sample": (int(self.averages), ""),
+            "Hold Duration": (float(self.hold_duration), "s"),
+            "Sampling Interval": (float(self.sampling_interval), "s"),
+            "Pre-conditioning Time": (float(self.preconditioning_time), "s"),
+            "Channel": (channel, ""),
+            "Device Area": (float(self.device_area), "cm2"),
+            "Sense Mode": (self.sense_mode, ""),
+            "User Name": (self.username or self.user_name or "", ""),
+        }
