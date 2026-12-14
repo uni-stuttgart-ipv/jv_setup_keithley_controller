@@ -25,6 +25,7 @@ from solarjv_analyzer.gui.widgets.mpp_settings_group import (  # noqa: F401
     MppSettingsGroup,
 )
 from solarjv_analyzer.gui.widgets.single_channel_selector import SingleChannelSelector
+from solarjv_analyzer.gui.widgets.notes_section import NotesSection
 from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,9 @@ class MppParameterTab(QtWidgets.QWidget):
         self.vmpp_card.voltage_ready.connect(self.start_voltage_ready.emit)
         form.addRow(self.vmpp_card)
         form.addRow(self.channel_selector)
+        # Last, as in the J-V tab: the shared Notes section.
+        self.notes_section = NotesSection()
+        form.addRow(self.notes_section)
 
     # -- the shared settings, reachable as if they were still ours ---------
     # Callers and tests have always said `tab.run_time_input`. That the field
@@ -147,6 +151,7 @@ class MppParameterTab(QtWidgets.QWidget):
         self.settings.set_config_enabled(enabled)
         self.vmpp_card.set_config_enabled(enabled)
         self.channel_selector.set_config_enabled(enabled)
+        self.notes_section.setEnabled(enabled)
 
 
 class MppWidget(QtWidgets.QWidget):

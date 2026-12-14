@@ -4,6 +4,7 @@ channel. Built from the shared pieces SPO and MPP use."""
 from PyQt5 import QtCore, QtWidgets
 
 from solarjv_analyzer.gui.widgets.single_channel_selector import SingleChannelSelector
+from solarjv_analyzer.gui.widgets.notes_section import NotesSection
 from solarjv_analyzer.gui.widgets.unit_field import UnitField
 from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
 
@@ -61,6 +62,9 @@ class SpcParameterTab(QtWidgets.QWidget):
         self.vmpp_card.voltage_ready.connect(self.hold_current_ready.emit)
         form.addRow(self.vmpp_card)
         form.addRow(self.channel_selector)
+        # Last, as in the J-V tab: the shared Notes section.
+        self.notes_section = NotesSection()
+        form.addRow(self.notes_section)
 
     @staticmethod
     def _range_row(form, label, field):
@@ -117,3 +121,4 @@ class SpcParameterTab(QtWidgets.QWidget):
             enabled and not self.measure_range_auto.isChecked())
         self.vmpp_card.set_config_enabled(enabled)
         self.channel_selector.set_config_enabled(enabled)
+        self.notes_section.setEnabled(enabled)

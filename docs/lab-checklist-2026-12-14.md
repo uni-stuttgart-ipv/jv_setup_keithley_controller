@@ -70,6 +70,9 @@ SPC writes its hold (`hold=… A`, compliance) when it starts.
 - [ ] **Save Plot as PNG** under the plot in SPC, SPO and MPP: the dialog
       opens in that mode's folder with the experiment name; the PNG opens.
 - [ ] The SPC report reaches the S: drive SPC folder.
+- [ ] Type a note in the SPC sidebar's **Notes** before Start: the report has
+      it in a `[[ NOTES ]]` block. Untick "Save in file" on a second run: no
+      block. One short SPO and MPP run each show the same.
 
 ## 9. Scrolling never changes a field
 

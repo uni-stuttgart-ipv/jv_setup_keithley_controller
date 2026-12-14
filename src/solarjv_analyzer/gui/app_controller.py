@@ -2196,6 +2196,11 @@ class AppController:
             check_errors_between_points=False,
         )
 
+        # This run's notes, read once now, as a J-V queue does: they go into
+        # its report. Never the last J-V run's.
+        self.current_notes_text, self.current_save_notes = (
+            self.view.spo_param_tab.notes_section.values())
+
         self._spo_worker = SpoWorker(self._spo_procedure)
         self._spo_worker.results_ready.connect(self._on_spo_results)
         self._spo_worker.status_changed.connect(self._on_spo_status)
@@ -2279,6 +2284,11 @@ class AppController:
             check_errors_between_points=False,
             **mpp_params,
         )
+
+        # This run's notes, read once now, as a J-V queue does: they go into
+        # its report. Never the last J-V run's.
+        self.current_notes_text, self.current_save_notes = (
+            param_tab.notes_section.values())
 
         self._mpp_worker = MppWorker(self._mpp_procedure)
         self._mpp_worker.results_ready.connect(self._on_mpp_results)
@@ -2413,7 +2423,10 @@ class AppController:
                 report = proc.report if proc is not None else None
                 if report is not None:
                     metrics_units = dict(SPO_METRICS_UNITS)
-                    report_path = report.finalize(metrics, metrics_units)
+                    report_path = report.finalize(
+                        metrics, metrics_units,
+                        notes_text=getattr(self, 'current_notes_text', ''),
+                        save_notes=getattr(self, 'current_save_notes', False))
                     logger.info(f"SPO report saved: {report_path}")
         except Exception as e:
             logger.error(f"Failed to finalize SPO report: {e}")

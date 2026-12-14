@@ -27,6 +27,7 @@ from solarjv_analyzer.procedures.jv_procedure import JVProcedure
 from solarjv_analyzer.spo.spo_procedure import SpoWorker
 from solarjv_analyzer.gui.widgets.toggle_switch import ToggleSwitch
 from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
+from solarjv_analyzer.gui.widgets.notes_section import NotesSection
 from solarjv_analyzer.gui.widgets.channel_pinout import build_pinout_label
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,9 @@ class SpoParameterTab(QtWidgets.QWidget):
         form.addRow(self.vmpp_card)
 
         self._create_channel_selector(form)
+        # Last, as in the J-V tab: the shared Notes section.
+        self.notes_section = NotesSection()
+        form.addRow(self.notes_section)
 
     def _create_channel_selector(self, parent_layout):
         """
@@ -337,6 +341,7 @@ class SpoParameterTab(QtWidgets.QWidget):
             widget.setEnabled(enabled)
         # The card locks its own inputs, including the ones SPO never had.
         self.vmpp_card.set_config_enabled(enabled)
+        self.notes_section.setEnabled(enabled)
 
     # -------------------------------------------------------------------
     # Hold Voltage Card (Manual / Quick JV)

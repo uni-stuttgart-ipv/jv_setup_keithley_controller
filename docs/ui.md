@@ -73,6 +73,15 @@ section. A view gets it by passing its plot; never build a second button or a
 second export path. A placeholder view (package not installed) passes no plot
 and gets no button. `tests/gui/test_save_plot_png.py`.
 
+**Notes — one widget, last in every sidebar.** `gui/widgets/notes_section.py`
+(`NotesSection`) is the box in the J‑V, combined, SPO, MPP and SPC tabs,
+added as the form's last row, under Channel Selection. Each tab locks it in
+`set_config_enabled`. Start reads `notes_section.values()` once into
+`controller.current_notes_text / current_save_notes`, which the run's report
+writes as `[[ NOTES ]]`; "Save in file" unticked passes `""`. A new view adds
+the widget and that one read; never build a second notes box.
+`tests/gui/test_notes_section.py`.
+
 pymeasure's `LogWidget` is **gone**, along with its handler and the
 `_create_fallback_handler` path. It could not be used in more than one place:
 `_blinking_start()` does `self.parent().parent()` and calls `tabBar()` on the

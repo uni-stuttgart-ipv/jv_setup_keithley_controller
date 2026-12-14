@@ -79,6 +79,10 @@ class SpcRunner:
             check_errors_between_points=False,
             **params,
         )
+        # This run's notes, read once now, as a J-V queue does: they go into
+        # its report. Never the last J-V run's.
+        c.current_notes_text, c.current_save_notes = (
+            self.param_tab.notes_section.values())
         self._samples = []
         self.worker = SpoWorker(procedure)
         self.worker.results_ready.connect(self._on_results)
