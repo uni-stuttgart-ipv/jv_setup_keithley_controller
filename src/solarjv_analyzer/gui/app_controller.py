@@ -668,8 +668,6 @@ class AppController:
         try:
             if hasattr(self.view, "_on_mode_button_click"):
                 self.view._on_mode_button_click(1)          # Advanced
-            if hasattr(self.view, "spo_mode_button"):
-                self.view.spo_mode_button.setChecked(True)
             if hasattr(self.view, "_show_spo_mode"):
                 self.view._show_spo_mode()
             # Make sure the SPO area is on its Plot page, not its Log page.

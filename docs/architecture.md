@@ -98,7 +98,7 @@ src/solarjv_analyzer/
 ├── windows/
 │   └── calibration_window.py   # the mandatory gate + checklist dialog
 ├── gui/
-│   ├── jv_analyzer_window.py   # main window: layout, JV/SPO mode toggle, signals
+│   ├── jv_analyzer_window.py   # main window: layout, Advanced mode selector, signals
 │   ├── app_controller.py       # experiment queue, file merging, SPO lifecycle
 │   ├── theme/                  # THE design system (see docs/ui.md)
 │   ├── style.py                # legacy shim over theme/ — never edit colors here

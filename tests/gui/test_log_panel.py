@@ -220,7 +220,6 @@ def test_the_advanced_jv_log_replaces_only_the_plot(window):
 
 def test_the_advanced_spo_view_has_a_log_page(window):
     window._on_mode_button_click(1)
-    window.spo_mode_button.setChecked(True)
     window._show_spo_mode()
     window.spo_graph_tab_bar.setCurrentIndex(1)
 
@@ -232,7 +231,6 @@ def test_the_advanced_mpp_view_has_a_log_page(window):
     whole J-V display area while active, so an operator in MPP mode had
     nowhere to see a warning the run had just logged."""
     window._on_mode_button_click(1)
-    window.mpp_mode_button.setChecked(True)
     window._show_mode("mpp")
     window.mpp_graph_tab_bar.setCurrentIndex(1)
 
@@ -243,7 +241,6 @@ def test_entering_mpp_mode_shows_the_plot_not_the_log(window):
     """Whichever page was left showing, arriving at a view shows its plot —
     as Advanced/JV already does."""
     window._on_mode_button_click(1)
-    window.mpp_mode_button.setChecked(True)
     window._show_mode("mpp")
     window.mpp_graph_tab_bar.setCurrentIndex(1)       # leave it on Log
 

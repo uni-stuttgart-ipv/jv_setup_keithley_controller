@@ -31,9 +31,17 @@ Layout spacing uses the `SPACING_XS/SM/MD/LG` tokens, not hardcoded pixels.
 - **Green (`#10b981`) is reserved strictly for status**: instrument-connected
   dots, PASS states. Do not reintroduce green controls.
 - **Red** is for errors, abort and logout.
-- Named object selectors (`#QueueButton`, `#AbortButton`, `#ModeButton`,
+- Named object selectors (`#QueueButton`, `#AbortButton`,
   `#SavePlotButton`, `#BottomTabBar`) hold per-button overrides in
   `jv_analyzer_window.py`.
+- **Advanced mode selector** (`gui/widgets/mode_selector.py`, `#ModeSelector`):
+  a drop-down, not one button per mode (the row was full at three). It is
+  painted in code from the tokens: a teal-gradient header with a "MEASUREMENT
+  MODE" caption, and two-line rows (code badge, name, description) in the
+  list. It only *requests* a mode (`mode_requested`); the window decides and
+  `_show_mode()` moves the selector, so a refused switch never shows the wrong
+  mode. A new mode is one `add_mode()` call plus its `ModeSpec`. The mouse
+  wheel is ignored so scrolling the sidebar cannot switch views.
 - The **login dialog (`auth/`) is deliberately excluded** from the theme — it
   keeps its own dark styling.
 

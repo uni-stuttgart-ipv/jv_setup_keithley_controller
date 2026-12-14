@@ -127,7 +127,6 @@ def test_the_unselected_quick_jv_button_does_not_look_disabled(window, app):
     pale grey on transparent it read as a disabled control, so operators did
     not know it was a choice."""
     window._on_mode_button_click(1)              # Advanced
-    window.spo_mode_button.setChecked(True)
     window._show_spo_mode()
     app.processEvents()
 

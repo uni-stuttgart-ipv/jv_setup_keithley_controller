@@ -863,7 +863,7 @@ jv_setup_keithley_controller/
 │   │   ├── session.py                  # SessionManager, per-session log files
 │   │   └── login_dialog.py             # Dark-themed split-screen login UI
 │   ├── gui/
-│   │   ├── jv_analyzer_window.py       # Main window (layout, mode toggle, signals)
+│   │   ├── jv_analyzer_window.py       # Main window (layout, mode selector, signals)
 │   │   ├── app_controller.py           # Experiment queue, file I/O, run lifecycles
 │   │   ├── style.py                    # Centralised colour palette, CSS constants
 │   │   └── widgets/

@@ -1,6 +1,6 @@
 # Spec — SPC (constant-current hold) and the Advanced mode drop-down
 
-Status: **planned, not built** (agreed 2026-12-14). Tracks GitHub issue #25.
+Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard) and 2 (drop-down) are built.
 
 Two changes, done in this order:
 

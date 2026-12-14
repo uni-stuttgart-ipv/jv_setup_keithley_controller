@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("PyQt5")
 
-from PyQt5 import QtCore, QtWidgets  # noqa: E402
+from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from solarjv_analyzer.utils.directory_manager import DirectoryManager  # noqa: E402
 
@@ -169,15 +169,14 @@ def test_the_toggle_reverts_to_the_mode_we_are_actually_in(window, app, monkeypa
     """The revert used to take a boolean, which only works with two modes."""
     window._show_mode("mpp")
     app.processEvents()
-    window.mpp_mode_button.setChecked(True)
 
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(window, "_jv_is_busy", lambda: True)
 
-    window._on_mode_button_clicked(window.spo_mode_button)
+    window._on_mode_selected("spo")
     app.processEvents()
 
-    assert window.mpp_mode_button.isChecked(), (
+    assert window.mode_selector.current_key() == "mpp", (
         "a refused switch must put the toggle back on MPP, not on JV")
     assert not window.mpp_display.isHidden()
 
@@ -187,38 +186,36 @@ def test_the_toggle_reverts_to_the_mode_we_are_actually_in(window, app, monkeypa
 def test_switching_is_refused_while_spo_runs(window, app, monkeypatch):
     window._show_spo_mode()
     app.processEvents()
-    window.spo_mode_button.setChecked(True)
 
     warned = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                         lambda *a, **k: warned.append(a))
     monkeypatch.setattr(window.controller, "spo_running", True, raising=False)
 
-    window._on_mode_button_clicked(window.jv_mode_button)
+    window._on_mode_selected("jv")
     app.processEvents()
 
     assert warned, "switching mid-SPO should warn"
     # Still in SPO, and the toggle says so.
     assert not window.spo_display.isHidden()
-    assert window.spo_mode_button.isChecked()
+    assert window.mode_selector.current_key() == "spo"
 
 
 def test_switching_is_refused_while_jv_is_busy(window, app, monkeypatch):
     window._show_jv_mode()
     app.processEvents()
-    window.jv_mode_button.setChecked(True)
 
     warned = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                         lambda *a, **k: warned.append(a))
     monkeypatch.setattr(window, "_jv_is_busy", lambda: True)
 
-    window._on_mode_button_clicked(window.spo_mode_button)
+    window._on_mode_selected("spo")
     app.processEvents()
 
     assert warned, "switching mid-sweep should warn"
     assert not window.vertical_splitter.isHidden()
-    assert window.jv_mode_button.isChecked()
+    assert window.mode_selector.current_key() == "jv"
 
 
 def test_switching_is_refused_while_mpp_runs(window, app, monkeypatch):
@@ -227,19 +224,18 @@ def test_switching_is_refused_while_mpp_runs(window, app, monkeypatch):
     button while the source was on (same class as AUDIT A6)."""
     window._show_mode("mpp")
     app.processEvents()
-    window.mpp_mode_button.setChecked(True)
 
     warned = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
                         lambda *a, **k: warned.append(a))
     monkeypatch.setattr(window.controller, "mpp_running", True, raising=False)
 
-    window._on_mode_button_clicked(window.jv_mode_button)
+    window._on_mode_selected("jv")
     app.processEvents()
 
     assert warned, "switching mid-MPP should warn"
     assert not window.mpp_display.isHidden()
-    assert window.mpp_mode_button.isChecked()
+    assert window.mode_selector.current_key() == "mpp"
 
 
 @pytest.mark.parametrize("mode, tab", [("spo", "spo_param_tab"),
@@ -250,7 +246,6 @@ def test_switching_is_refused_while_a_quick_jv_runs(window, app, monkeypatch,
     pymeasure sweep, so the J-V guard never saw it."""
     window._show_mode(mode)
     app.processEvents()
-    window.MODE_SPECS[mode].button.setChecked(True)
 
     warned = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
@@ -258,12 +253,12 @@ def test_switching_is_refused_while_a_quick_jv_runs(window, app, monkeypatch,
     card = getattr(window, tab).vmpp_card
     monkeypatch.setattr(card, "_quick_jv_running", True)
 
-    window._on_mode_button_clicked(window.jv_mode_button)
+    window._on_mode_selected("jv")
     app.processEvents()
 
     assert warned, "switching mid-Quick JV should warn"
     assert window._active_mode == mode
-    assert window.MODE_SPECS[mode].button.isChecked()
+    assert window.mode_selector.current_key() == mode
 
 
 def test_a_permitted_switch_actually_switches(window, app, monkeypatch):
@@ -273,7 +268,7 @@ def test_a_permitted_switch_actually_switches(window, app, monkeypatch):
     monkeypatch.setattr(window.controller, "spo_running", False, raising=False)
     monkeypatch.setattr(window, "_jv_is_busy", lambda: False)
 
-    window._on_mode_button_clicked(window.spo_mode_button)
+    window._on_mode_selected("spo")
     app.processEvents()
 
     assert not window.spo_display.isHidden()
@@ -283,7 +278,7 @@ def test_a_permitted_switch_actually_switches(window, app, monkeypatch):
 # ---------------------------------------------------------------------------
 # Leaving the Advanced tab and coming back
 #
-# Every other test in this file calls _show_mode() or _on_mode_button_clicked()
+# Every other test in this file calls _show_mode() or _on_mode_selected()
 # directly. That is why they all passed while the application was visibly
 # broken: the bug lived on the OTHER path into Advanced -- the outer
 # JV+SPO / Advanced tab -- which restored the mode with a two-way
@@ -293,6 +288,17 @@ def test_a_permitted_switch_actually_switches(window, app, monkeypatch):
 # Start button, report button and plot while the MPP toggle stayed lit. These
 # tests drive the real buttons, the way an operator does.
 # ---------------------------------------------------------------------------
+
+
+def _pick(window, key):
+    """Choose `key` in the mode selector the way the operator does: the
+    drop-down changes its index, then emits `activated`."""
+    selector = window.mode_selector
+    row = selector.index_of(key)
+    assert row >= 0, f"{key!r} is not in the selector"
+    selector.setCurrentIndex(row)
+    selector.activated.emit(row)
+
 
 def _visible_mode(window):
     """The mode the operator can actually SEE, by its display widget."""
@@ -306,7 +312,7 @@ def test_returning_to_advanced_keeps_the_mode_you_left_it_in(window, app):
     """The reported bug: MPP, leave Advanced, come back -> SPO's panel."""
     window._on_mode_button_click(1)              # into Advanced
     app.processEvents()
-    window.mpp_mode_button.click()               # a REAL click
+    _pick(window, "mpp")               # a REAL click
     app.processEvents()
     assert _visible_mode(window) == "mpp"
 
@@ -327,19 +333,15 @@ def test_the_lit_button_always_matches_what_is_on_screen(window, app):
     window._on_mode_button_click(1)
     app.processEvents()
 
-    for button, key in ((window.mpp_mode_button, "mpp"),
-                        (window.spo_mode_button, "spo"),
-                        (window.jv_mode_button, "jv"),
-                        (window.mpp_mode_button, "mpp")):
-        button.click()
+    for key in ("mpp", "spo", "jv", "mpp"):
+        _pick(window, key)
         app.processEvents()
         window._on_mode_button_click(0)
         app.processEvents()
         window._on_mode_button_click(1)
         app.processEvents()
 
-        lit = next(k for k, spec in window.MODE_SPECS.items()
-                   if spec.button.isChecked())
+        lit = window.mode_selector.current_key()
         assert lit == key == _visible_mode(window), (
             f"after a round trip through JV+SPO: button says {lit}, "
             f"screen shows {_visible_mode(window)}, expected {key}")
@@ -389,7 +391,7 @@ def test_every_card_in_the_sidebar_is_the_same_width(window, app):
     nothing extra over checking one. See claude/test-suite-health.md.
     """
     window._on_mode_button_click(1)              # Advanced
-    window.mpp_mode_button.click()               # the mode with both cards
+    _pick(window, "mpp")               # the mode with both cards
     # Qt only computes real geometry once a window is shown, and the widths
     # below are meaningless without it. WA_DontShowOnScreen gets the layout
     # pass without creating a native window.
@@ -431,7 +433,7 @@ def test_every_card_in_the_sidebar_is_the_same_width(window, app):
         f"expected Start Voltage, Channel Selection and File Output: {cards}")
 
     for key, spec in window.MODE_SPECS.items():
-        spec.button.click()
+        _pick(window, key)
         app.processEvents()
         check(key, visible_cards())
 
@@ -476,7 +478,7 @@ def test_open_folder_and_browse_follow_the_mode_you_are_looking_at(window, app,
 
     try:
         for key, spec in window.MODE_SPECS.items():
-            spec.button.click()
+            _pick(window, key)
             app.processEvents()
 
             destination = str(window.file_panel.store_destination_getter() or "")
@@ -532,3 +534,96 @@ def test_a_start_button_does_not_care_which_order_you_fill_the_form(window, app)
         set_voltage(-0.695)
         app.processEvents()
         assert button.isEnabled(), f"{name}: filename-first order broke"
+
+
+# ---------------------------------------------------------------------------
+# The mode selector (a drop-down since 2026-12-14; it replaced one button per
+# mode, which no longer fit the sidebar)
+# ---------------------------------------------------------------------------
+
+def test_the_selector_lists_every_mode_and_starts_on_jv(window):
+    selector = window.mode_selector
+    assert selector.keys()[:3] == ["jv", "mpp", "spo"]
+    assert [selector.itemText(i) for i in range(3)] == [
+        "J-V Sweep", "MPP Tracking", "SPO"]
+    assert selector.current_key() == "jv" == window._active_mode
+    assert set(selector.keys()) == set(window.MODE_SPECS), (
+        "every mode in the selector must have a view, and every view an entry")
+
+
+def test_a_refused_pick_puts_the_selector_back(window, app, monkeypatch):
+    """The drop-down changes its index BEFORE the window decides. A refused
+    switch must not leave it naming a mode that is not on screen."""
+    window._show_mode("spo")
+    app.processEvents()
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(window.controller, "spo_running", True, raising=False)
+
+    _pick(window, "mpp")
+    app.processEvents()
+
+    assert window.mode_selector.current_key() == "spo"
+    assert _visible_mode(window) == "spo"
+
+
+def test_showing_a_mode_from_code_moves_the_selector(window, app):
+    """The controller opens a loaded SPO report with `_show_spo_mode()`. It
+    used to tick the SPO button itself; the selector now follows every
+    switch, whoever makes it."""
+    window._show_spo_mode()
+    app.processEvents()
+    assert window.mode_selector.current_key() == "spo"
+
+
+def test_the_mouse_wheel_does_not_change_the_mode(window, app):
+    """The selector sits in a scrolling sidebar. Scrolling past it must not
+    switch the measurement view."""
+    selector = window.mode_selector
+    requested = []
+    selector.mode_requested.connect(requested.append)
+    event = QtGui.QWheelEvent(
+        QtCore.QPointF(10, 10), QtCore.QPointF(10, 10), QtCore.QPoint(0, 0),
+        QtCore.QPoint(0, -120), QtCore.Qt.NoButton, QtCore.Qt.NoModifier,
+        QtCore.Qt.NoScrollPhase, False)
+    QtWidgets.QApplication.sendEvent(selector, event)
+    app.processEvents()
+
+    assert selector.current_key() == "jv"
+    assert requested == []
+
+
+def test_setting_the_mode_from_code_does_not_request_a_switch(app):
+    from solarjv_analyzer.gui.widgets.mode_selector import ModeSelector
+    selector = ModeSelector()
+    selector.add_mode("a", "A", "A", "first")
+    selector.add_mode("b", "B", "B", "second")
+    requested = []
+    selector.mode_requested.connect(requested.append)
+
+    selector.set_current_key("b")
+
+    assert selector.current_key() == "b"
+    assert requested == []
+
+
+def test_a_mode_that_is_not_installed_is_greyed_out(app):
+    from solarjv_analyzer.gui.widgets.mode_selector import ModeSelector
+    selector = ModeSelector()
+    selector.add_mode("jv", "J-V Sweep", "JV", "sweep")
+    selector.add_mode("mpp", "MPP Tracking", "MPP", "tracking")
+
+    selector.set_mode_enabled("mpp", False, "MPP module is not installed.")
+
+    assert not selector.is_mode_enabled("mpp")
+    assert selector.is_mode_enabled("jv")
+    row = selector.index_of("mpp")
+    assert selector.itemData(row, QtCore.Qt.ToolTipRole) == "MPP module is not installed."
+
+
+def test_the_selector_takes_its_colours_from_the_theme_tokens():
+    """CLAUDE.md: colours live in gui/theme/tokens.py, never inline."""
+    import re
+    from solarjv_analyzer.gui.widgets import mode_selector
+    with open(mode_selector.__file__, encoding="utf-8") as handle:
+        source = handle.read()
+    assert not re.search(r"#[0-9a-fA-F]{6}\b", source)

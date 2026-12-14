@@ -19,6 +19,7 @@ from PyQt5 import QtWidgets, QtCore, QtGui
 from pymeasure.display.widgets import PlotWidget, BrowserWidget
 
 from solarjv_analyzer.gui.widgets.log_panel import LogPanel
+from solarjv_analyzer.gui.widgets.mode_selector import ModeSelector
 
 from solarjv_analyzer.config import RESULTS_ROOT, DATE_FORMAT
 from solarjv_analyzer.instruments.instrument_manager import InstrumentManager
@@ -81,9 +82,8 @@ class ModeSpec:
     is a new row rather than an edit to every existing list.
     """
 
-    def __init__(self, key, button, widgets, folder, on_enter=None):
+    def __init__(self, key, widgets, folder, on_enter=None):
         self.key = key
-        self.button = button
         self.widgets = tuple(w for w in widgets if w is not None)
         self.folder = folder
         self.on_enter = on_enter
@@ -292,18 +292,6 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 background-color: #e2e8f0;
                 color: #64748b;
             }
-
-            /* Mode Toggle Buttons (JV Sweep / SPO) — muted blue */
-            QPushButton#ModeButton {
-                font-weight: 600;
-            }
-            QPushButton#ModeButton:checked {
-                background-color: #24515e;
-                color: white;
-                border: 1px solid #053a46;
-            }
-            QPushButton#ModeButton:checked:hover { background-color: #053a46; }
-            QPushButton#ModeButton:checked:pressed { background-color: #24515e; }
 
             /* Hold-voltage source picker (Manual / Quick JV) in Advanced→SPO.
                Both options must read as CHOICES. The previous style painted
@@ -592,25 +580,6 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 background: transparent;
                 border: none;
             }
-            QPushButton#ModeButton {
-                font-weight: 500;
-                font-size: 11px;
-                padding: 5px 14px;
-                border-radius: 10px;
-                color: #94a3b8;
-                background: transparent;
-                border: 1px solid #e2e8f0;
-            }
-            QPushButton#ModeButton:hover {
-                color: #64748b;
-                background: #f8fafc;
-            }
-            QPushButton#ModeButton:checked {
-                color: #0f172a;
-                font-weight: 600;
-                background: #f1f5f9;
-                border: 1px solid #cbd5e1;
-            }
         """
 
         # -- Page 0: Combined JV + SPO (default) ---------------------------
@@ -637,29 +606,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         advanced_layout.setContentsMargins(0, 8, 0, 8)
         advanced_layout.setSpacing(12)
 
-        # Existing mode toggle: JV Sweep vs SPO
-        self.jv_mode_button = QtWidgets.QPushButton("JV Sweep")
-        self.mpp_mode_button = QtWidgets.QPushButton("MPP")
-        self.spo_mode_button = QtWidgets.QPushButton("SPO")
-        for btn in (self.jv_mode_button, self.mpp_mode_button,
-                    self.spo_mode_button):
-            btn.setCheckable(True)
-            btn.setCursor(QtCore.Qt.PointingHandCursor)
-            btn.setObjectName("ModeButton")
-        self.jv_mode_button.setChecked(True)
-
-        self.mode_button_group = QtWidgets.QButtonGroup(self)
-        self.mode_button_group.setExclusive(True)
-        self.mode_button_group.addButton(self.jv_mode_button)
-        self.mode_button_group.addButton(self.mpp_mode_button)
-        self.mode_button_group.addButton(self.spo_mode_button)
-
-        mode_row = QtWidgets.QHBoxLayout()
-        mode_row.setSpacing(8)
-        mode_row.addWidget(self.jv_mode_button)
-        mode_row.addWidget(self.mpp_mode_button)
-        mode_row.addWidget(self.spo_mode_button)
-        advanced_layout.addLayout(mode_row)
+        # Measurement-mode selector. A drop-down rather than one button per
+        # mode: the button row was full at three modes.
+        self.mode_selector = ModeSelector()
+        self.mode_selector.add_mode(
+            "jv", "J-V Sweep", "JV", "Forward and reverse current-voltage sweep")
+        self.mode_selector.add_mode(
+            "mpp", "MPP Tracking", "MPP", "Follows the maximum power point over time")
+        self.mode_selector.add_mode(
+            "spo", "SPO", "SPO", "Holds Vmpp, logs current and power")
+        advanced_layout.addWidget(self.mode_selector)
 
         # Existing parameter tabs with their own Instrument/Analysis instances
         input_tabs = TightTabWidget()
@@ -860,15 +816,15 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             self.mpp_widget = MppWidget(self, self.mpp_param_tab)
         else:
             self.mpp_widget = QtWidgets.QWidget()
-            self.mpp_mode_button.setEnabled(False)
-            self.mpp_mode_button.setToolTip("MPP module is not installed.")
+            self.mode_selector.set_mode_enabled(
+                "mpp", False, "MPP module is not installed.")
         # SPO view: replaces the JV display area entirely while active.
         if SPO_AVAILABLE:
             self.spo_widget = SpoWidget(self, self.spo_param_tab)
         else:
             self.spo_widget = QtWidgets.QWidget()
-            self.spo_mode_button.setEnabled(False)
-            self.spo_mode_button.setToolTip("SPO module is not installed.")
+            self.mode_selector.set_mode_enabled(
+                "spo", False, "SPO module is not installed.")
         # Wrap the SPO view in the same Plot|Log frame as every other graph
         # area, so Advanced→SPO has a log page too — it previously had none,
         # because this widget replaces the whole JV display when it is shown.
@@ -1826,9 +1782,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             mode = self._active_mode
             if mode not in self.MODE_SPECS:
                 mode = "jv"
-            self._show_mode(mode)
-            # ...and make sure the toggle agrees with what is now shown.
-            self._revert_mode_button()
+            self._show_mode(mode)      # also puts the selector on `mode`
 
         # Force the entire sidebar to recalculate heights based on the
         # newly visible page. Without this, Qt keeps the old page's geometry.
@@ -1913,17 +1867,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         except Exception:                         # noqa: BLE001
             return bool(getattr(self.controller, 'is_busy', False))
 
-    def _on_mode_button_clicked(self, button):
-        """Handle JV Sweep / SPO mode toggle button clicks.
+    def _on_mode_selected(self, target: str):
+        """The operator picked `target` in the mode selector.
 
         Per design: mode switching is simply BLOCKED (with a warning) while
-        either an SPO measurement is running, or a JV measurement is
-        queued/running — the switch is cancelled and the previous mode
-        button state is restored.
+        any measurement is running (SPO, MPP, a Quick JV, or a running J-V
+        sweep). The switch is cancelled and the selector goes back to the
+        mode we are still in.
         """
-        target = next((key for key, spec in self.MODE_SPECS.items()
-                       if spec.button is button), None)
-        if target is None or target == self._active_mode:
+        if target not in self.MODE_SPECS or target == self._active_mode:
+            self._sync_mode_selector()
             return
 
         if getattr(self.controller, 'spo_running', False):
@@ -1932,7 +1885,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 "An SPO measurement is currently running.\n\n"
                 "Please abort it before switching modes."
             )
-            self._revert_mode_button()
+            self._sync_mode_selector()
             return
 
         other_run = self._non_jv_run_in_progress()
@@ -1942,7 +1895,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 f"{other_run} is currently running.\n\n"
                 "Please wait for it to finish, or abort it, before switching modes."
             )
-            self._revert_mode_button()
+            self._sync_mode_selector()
             return
 
         if self._jv_is_busy():
@@ -1951,7 +1904,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 "A JV measurement is currently queued or running.\n\n"
                 "Please wait for it to finish, or abort it, before switching modes."
             )
-            self._revert_mode_button()
+            self._sync_mode_selector()
             return
 
         self._show_mode(target)
@@ -1972,23 +1925,21 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             return "Quick JV"
         return None
 
-    def _revert_mode_button(self):
-        """Put the toggle back to the mode we are actually still in.
+    def _sync_mode_selector(self):
+        """Put the selector on the mode we are actually in.
 
-        This used to take a boolean — "were we switching to SPO?" — which only
-        works while there are exactly two modes. With three, the question that
-        matters is which mode we never left.
+        Called after a refused switch, and by `_show_mode()` on every switch,
+        so the selector can never name a mode other than the one on screen.
         """
-        spec = self.MODE_SPECS.get(getattr(self, "_active_mode", "jv"))
-        if spec is not None:
-            spec.button.setChecked(True)
+        selector = getattr(self, "mode_selector", None)
+        if selector is not None:
+            selector.set_current_key(getattr(self, "_active_mode", "jv"))
 
     def _build_mode_specs(self):
         """The Advanced tab's modes, each owning its widgets exactly once."""
         self.MODE_SPECS = {
             "jv": ModeSpec(
                 key="jv",
-                button=self.jv_mode_button,
                 widgets=(self.vertical_splitter, self.params_tab,
                          self.queue_button, self.abort_button),
                 folder="JV",
@@ -1998,7 +1949,6 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         if getattr(self, "mpp_display", None) is not None:
             self.MODE_SPECS["mpp"] = ModeSpec(
                 key="mpp",
-                button=self.mpp_mode_button,
                 widgets=(self.mpp_display, self.mpp_param_tab,
                          self.mpp_start_button, self.mpp_abort_button),
                 folder="MPP",
@@ -2007,13 +1957,12 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         if getattr(self, "spo_display", None) is not None:
             self.MODE_SPECS["spo"] = ModeSpec(
                 key="spo",
-                button=self.spo_mode_button,
                 widgets=(self.spo_display, self.spo_param_tab,
                          self.spo_start_button, self.spo_abort_button),
                 folder="SPO",
                 on_enter=self._enter_spo_mode,
             )
-        self._active_mode = "jv"      # jv_mode_button starts checked
+        self._active_mode = "jv"      # the selector starts on J-V Sweep
 
     def _show_mode(self, key: str):
         """Put the Advanced tab into `key`."""
@@ -2033,6 +1982,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             widget.show()
 
         self._active_mode = key
+        self._sync_mode_selector()
         if spec.on_enter is not None:
             spec.on_enter()
         self._relayout_sidebar()
@@ -2178,7 +2128,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
         # SPO mode toggle and Start/Abort buttons
         self._build_mode_specs()
-        self.mode_button_group.buttonClicked.connect(self._on_mode_button_clicked)
+        self.mode_selector.mode_requested.connect(self._on_mode_selected)
         if MPP_AVAILABLE:
             self.mpp_start_button.clicked.connect(self.controller.start_mpp)
             self.mpp_abort_button.clicked.connect(self.controller.abort_mpp)
@@ -2652,7 +2602,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         if self.in_combined_view():
             return self.combined_run_button, self.combined_abort_button
         # Advanced: the JV pair and the SPO pair swap by visibility.
-        if self.spo_mode_button.isChecked():
+        if self._active_mode == "spo":
             return self.spo_start_button, self.spo_abort_button
         return self.queue_button, self.abort_button
 
