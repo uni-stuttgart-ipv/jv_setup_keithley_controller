@@ -1,4 +1,13 @@
-"""The voltage entry card: type it, or find it with a Quick JV sweep.
+"""The setpoint card: type it, or find it with a Quick JV sweep.
+
+Two variants, chosen by `quantity`:
+
+* "voltage" (default) -- SPO's hold voltage and MPP's start voltage. A signed
+  voltage, typed or filled with the sweep's signed Vmpp.
+* "current" -- SPC's hold current. The operator gives the SIZE (A / mA / uA)
+  and the cell's architecture gives the SIGN: n-i-p generates in Q4 with a
+  negative current, p-i-n in Q2 with a positive one. A typed minus sign is
+  refused, never abs()-ed. Quick JV fills the analysis' unrounded Impp.
 
 SPO needs a hold voltage and MPP needs a start voltage, and the problem is
 identical — the operator must not have to guess. A 10 mV probe step means a
@@ -14,13 +23,14 @@ exist side by side, and a fix to the sweep belongs in both.
 """
 
 import logging
+import math
 
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
 from solarjv_analyzer.gui.theme import tokens
 from solarjv_analyzer.gui.widgets.toggle_switch import ToggleSwitch
-from solarjv_analyzer.gui.widgets.unit_field import UnitField
+from solarjv_analyzer.gui.widgets.unit_field import UNIT_FAMILIES, UnitField
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
 from solarjv_analyzer.spo.spo_procedure import SpoWorker
 
@@ -85,11 +95,34 @@ class TightStackedWidget(QtWidgets.QStackedWidget):
 
 
 class VmppCard(QtWidgets.QGroupBox):
-    """A signed voltage, entered by hand or found by a quick sweep."""
+    """A setpoint, entered by hand or found by a quick sweep: a signed
+    voltage (default) or the size of a current (`quantity="current"`)."""
 
     # Emitted whenever the entry becomes valid or invalid, so a window can
-    # enable or disable its Start button.
+    # enable or disable its Start button. The current variant emits it too:
+    # it means "the entry is usable", whatever the quantity.
     voltage_ready = QtCore.pyqtSignal(bool)
+
+    # The words that differ between the two variants. Everything else -- the
+    # sweep, its fields, the plot, the badge colours -- is shared.
+    _TEXT = {
+        "voltage": {
+            "empty_badge": "No Vmpp",
+            "manual_tip": "Type the hold voltage yourself",
+            "quick_tip": "Run a short automatic J-V sweep and take Vmpp from it",
+            "manual_hint": ("Enter the hold voltage manually, or switch to "
+                            "Quick JV to measure Vmpp automatically."),
+            "result": "Vmpp (V)",
+        },
+        "current": {
+            "empty_badge": "No Impp",
+            "manual_tip": "Type the size of the hold current yourself",
+            "quick_tip": "Run a short automatic J-V sweep and take Impp from it",
+            "manual_hint": ("Enter the size of the hold current manually, or "
+                            "switch to Quick JV to measure Impp automatically."),
+            "result": "Impp",
+        },
+    }
 
     # Fixed, fast single-sweep parameters used only to locate Vmpp.
     # The J-V Sweep tab's defaults, deliberately identical: this is the same
@@ -102,14 +135,22 @@ class VmppCard(QtWidgets.QGroupBox):
 
     def __init__(self, main_window, title: str = "Hold Voltage",
                  placeholder: str = "Enter hold voltage (V)",
-                 channel_provider=None, parent=None):
+                 channel_provider=None, parent=None, quantity: str = "voltage"):
         """
         Args:
             channel_provider: callable returning the channel the Quick JV
                 sweep should measure. The channel selector lives on the
                 parameter tab that owns this card, not on the card itself.
+            quantity: "voltage" (a signed voltage) or "current" (the size of
+                a current, signed by the architecture).
         """
+        if quantity not in self._TEXT:
+            raise ValueError(f"quantity must be 'voltage' or 'current', "
+                             f"not {quantity!r}")
         super().__init__(title, parent)
+        self.quantity = quantity
+        self._text = self._TEXT[quantity]
+        self._units = UNIT_FAMILIES[quantity][1]
         self.main_window = main_window
         self._placeholder = placeholder
         self._channel_provider = channel_provider or (lambda: 1)
@@ -145,6 +186,43 @@ class VmppCard(QtWidgets.QGroupBox):
         self._vmpp_source = source
         self._update_vmpp_badge()
 
+    def has_valid_current(self) -> bool:
+        """True when the entry is a finite size, zero or more.
+
+        Negative is refused, not abs()-ed: the sign is the architecture's,
+        and a minus the operator typed means they expected otherwise.
+        """
+        try:
+            size = float(self.vmpp_input.text())
+        except (TypeError, ValueError):
+            return False
+        return math.isfinite(size) and size >= 0.0
+
+    def current(self, default=0.0):
+        """The hold current in amperes, SIGNED by the architecture:
+        negative for n-i-p (Q4), positive for p-i-n (Q2). 0 is open circuit.
+        `default` when the entry is unusable."""
+        if not self.has_valid_current():
+            return default
+        size = float(self.vmpp_input.text()) * self._vmpp_factor()
+        if size == 0.0:
+            return 0.0                                  # never -0.0
+        return size if self.architecture() == "p-i-n" else -size
+
+    def set_current(self, size_a: float, source: str = "manual"):
+        """Fill the field with the SIZE of a current, in amperes."""
+        size_a = float(size_a)
+        if not (math.isfinite(size_a) and size_a >= 0.0):
+            raise ValueError(f"a hold current size must be >= 0, not {size_a}")
+        self._vmpp_source = source
+        self.vmpp_input.setText(self._format_entry(size_a / self._vmpp_factor()))
+        self._vmpp_source = source
+        self._update_vmpp_badge()
+
+    def _entry_valid(self) -> bool:
+        return (self.has_valid_current() if self.quantity == "current"
+                else self.has_valid_voltage())
+
     def set_config_enabled(self, enabled: bool):
         """Lock the card while a measurement is in progress."""
         for widget in (self.vmpp_input, self.vmpp_unit,
@@ -160,9 +238,10 @@ class VmppCard(QtWidgets.QGroupBox):
         # Provenance: a user edit resets to "manual". Quick JV sets
         # _vmpp_source before calling setText, so the badge survives.
         if self._vmpp_source != "quick_jv":
-            self._vmpp_source = "manual" if self.has_valid_voltage() else None
+            self._vmpp_source = "manual" if self._entry_valid() else None
         self._update_vmpp_badge()
-        self.voltage_ready.emit(self.has_valid_voltage())
+        self._refresh_hold_hint()
+        self.voltage_ready.emit(self._entry_valid())
 
     def _build_ui(self):
         """Manual/Quick JV toggle, the voltage entry, live mini-plot,
@@ -174,7 +253,7 @@ class VmppCard(QtWidgets.QGroupBox):
         vmpp_row = QtWidgets.QHBoxLayout()
         vmpp_row.setSpacing(8)
 
-        self.vmpp_badge = QtWidgets.QLabel("No Vmpp")
+        self.vmpp_badge = QtWidgets.QLabel(self._text["empty_badge"])
         self.vmpp_badge.setFixedWidth(78)
         self.vmpp_badge.setAlignment(QtCore.Qt.AlignCenter)
 
@@ -187,7 +266,9 @@ class VmppCard(QtWidgets.QGroupBox):
         # Was a static "V" label. A selector instead, so the hold voltage can
         # be typed in millivolts like every other voltage in the application.
         self.vmpp_unit = QtWidgets.QComboBox()
-        self.vmpp_unit.addItems(["V", "mV"])
+        self.vmpp_unit.addItems(list(self._units))
+        if self.quantity == "current":
+            self.vmpp_unit.setCurrentText("mA")
         self._vmpp_last_unit = self.vmpp_unit.currentText()
         self.vmpp_unit.currentTextChanged.connect(self._on_vmpp_unit_changed)
 
@@ -195,6 +276,16 @@ class VmppCard(QtWidgets.QGroupBox):
         vmpp_row.addWidget(self.vmpp_input, stretch=1)
         vmpp_row.addWidget(self.vmpp_unit)
         layout.addLayout(vmpp_row)
+
+        # Current variant only: the SIGNED current that will be held, so the
+        # architecture's effect is visible before Start, not after.
+        self.hold_hint = QtWidgets.QLabel()
+        self.hold_hint.setWordWrap(True)
+        self.hold_hint.setStyleSheet(
+            f"color: {tokens.ON_SURFACE_VARIANT}; font-size: 11px; "
+            "background: transparent;")
+        layout.addWidget(self.hold_hint)
+        self.hold_hint.setVisible(self.quantity == "current")
 
         # ---- Row 2: Mode toggle -----------------------------------------
         mode_row = QtWidgets.QHBoxLayout()
@@ -210,14 +301,13 @@ class VmppCard(QtWidgets.QGroupBox):
         self.manual_mode_button.setChecked(True)
         self.manual_mode_button.setCursor(QtCore.Qt.PointingHandCursor)
         self.manual_mode_button.setObjectName("HoldModeButton")
-        self.manual_mode_button.setToolTip("Type the hold voltage yourself")
+        self.manual_mode_button.setToolTip(self._text["manual_tip"])
 
         self.quick_jv_mode_button = QtWidgets.QPushButton("Quick JV")
         self.quick_jv_mode_button.setCheckable(True)
         self.quick_jv_mode_button.setCursor(QtCore.Qt.PointingHandCursor)
         self.quick_jv_mode_button.setObjectName("HoldModeButton")
-        self.quick_jv_mode_button.setToolTip(
-            "Run a short automatic J-V sweep and take Vmpp from it")
+        self.quick_jv_mode_button.setToolTip(self._text["quick_tip"])
 
         self._mode_button_group = QtWidgets.QButtonGroup(self)
         self._mode_button_group.setExclusive(True)
@@ -238,10 +328,7 @@ class VmppCard(QtWidgets.QGroupBox):
         manual_page = QtWidgets.QWidget()
         manual_layout = QtWidgets.QVBoxLayout(manual_page)
         manual_layout.setContentsMargins(0, 2, 0, 0)
-        manual_hint = QtWidgets.QLabel(
-            "Enter the hold voltage manually, or switch to Quick JV "
-            "to measure Vmpp automatically."
-        )
+        manual_hint = QtWidgets.QLabel(self._text["manual_hint"])
         manual_hint.setStyleSheet(
             "color: #94a3b8; font-size: 11px; background: transparent;"
         )
@@ -333,6 +420,8 @@ class VmppCard(QtWidgets.QGroupBox):
         # same for its own Start / Stop / Step fields.
         self.architecture_toggle.toggled.connect(self._update_architecture_labels)
         self.architecture_toggle.toggled.connect(self._offer_architecture_range)
+        self.architecture_toggle.toggled.connect(
+            lambda _on: self._refresh_hold_hint())
         self._update_architecture_labels(False)
 
         quick_jv_layout.addLayout(sweep_form)
@@ -388,7 +477,8 @@ class VmppCard(QtWidgets.QGroupBox):
             "font-size: 12px; font-weight: 600; color: #1e293b; background: transparent;"
         )
 
-        headers = ["Voc (V)", "Jsc (mA/cm²)", "FF (%)", "Vmpp (V)", "Eff (%)"]
+        headers = ["Voc (V)", "Jsc (mA/cm²)", "FF (%)", self._text["result"],
+                   "Eff (%)"]
         self.quick_jv_result_labels = {}
 
         for col, hdr in enumerate(headers):
@@ -415,6 +505,7 @@ class VmppCard(QtWidgets.QGroupBox):
         self.mode_stack.addWidget(quick_jv_page)  # index 1
         self.mode_stack.setCurrentIndex(0)
         layout.addWidget(self.mode_stack)
+        self._refresh_hold_hint()
 
 
     def _update_vmpp_badge(self):
@@ -423,7 +514,7 @@ class VmppCard(QtWidgets.QGroupBox):
             "border-radius: 10px; font-size: 10px; font-weight: 600; "
             "padding: 2px 0px;"
         )
-        if self.has_valid_voltage():
+        if self._entry_valid():
             if self._vmpp_source == "quick_jv":
                 self.vmpp_badge.setStyleSheet(
                     f"{base} color: #053a46; background-color: #d1e3e9;"
@@ -438,7 +529,7 @@ class VmppCard(QtWidgets.QGroupBox):
             self.vmpp_badge.setStyleSheet(
                 f"{base} color: #64748b; background-color: #f1f5f9;"
             )
-            self.vmpp_badge.setText("No Vmpp")
+            self.vmpp_badge.setText(self._text["empty_badge"])
 
     def _on_mode_button_clicked(self, _button=None):
         """Swap between Manual (page 0) and Quick JV (page 1) panels."""
@@ -451,6 +542,32 @@ class VmppCard(QtWidgets.QGroupBox):
         relayout = getattr(self.main_window, '_relayout_sidebar', None)
         if callable(relayout):
             relayout()
+        self._refresh_hold_hint()      # the architecture's source changed
+
+    def showEvent(self, event):
+        # In Manual mode the sign comes from the J-V tab, which can change
+        # while this card is hidden.
+        super().showEvent(event)
+        self._refresh_hold_hint()
+
+    def _refresh_hold_hint(self):
+        """Current variant: say which signed current Start will hold."""
+        if self.quantity != "current":
+            return
+        tail = "0 holds the cell at open circuit (Voc tracking)."
+        if not self.has_valid_current():
+            self.hold_hint.setText(
+                "Enter the size only: n-i-p holds it negative, p-i-n "
+                f"positive. {tail}")
+            return
+        held = self.current()
+        if held == 0.0:
+            self.hold_hint.setText(f"Holds 0 A: {tail[7:]}")
+            return
+        shown = held / self._vmpp_factor()
+        self.hold_hint.setText(
+            f"Holds {shown:+.7g} {self.vmpp_unit.currentText()} "
+            f"({self.architecture()}). {tail}")
 
     # -------------------------------------------------------------------
     # Quick JV (temporary, in-memory sweep solely to locate Vmpp)
@@ -621,8 +738,22 @@ class VmppCard(QtWidgets.QGroupBox):
 
 
     def _vmpp_factor(self) -> float:
-        """Volts per displayed unit."""
-        return 1e-3 if self.vmpp_unit.currentText() == "mV" else 1.0
+        """Base units (V or A) per displayed unit."""
+        return self._units[self.vmpp_unit.currentText()]
+
+    def _format_entry(self, number: float) -> str:
+        """The field's text. Voltage keeps its 4 decimals; a current keeps
+        7 significant figures, so a microamp Impp is not rounded away."""
+        if self.quantity == "current":
+            return f"{number:.7g}"
+        return self._format_vmpp(number)
+
+    @staticmethod
+    def _current_unit_for(size_a: float) -> str:
+        """The unit that shows `size_a` as a number of 1 or more."""
+        if size_a >= 1.0:
+            return "A"
+        return "mA" if size_a >= 1e-3 else "µA"
 
     @staticmethod
     def _format_vmpp(number: float) -> str:
@@ -641,12 +772,12 @@ class VmppCard(QtWidgets.QGroupBox):
             shown = float(self.vmpp_input.text())
         except (TypeError, ValueError):
             return                      # empty or mid-edit: nothing to convert
-        previous = 1e-3 if self._vmpp_last_unit == "mV" else 1.0
-        volts = shown * previous
+        previous = self._units[self._vmpp_last_unit]
+        base = shown * previous
         self._vmpp_converting = True
         try:
             self.vmpp_input.setText(
-                self._format_vmpp(volts / self._vmpp_factor()))
+                self._format_entry(base / self._vmpp_factor()))
         finally:
             self._vmpp_converting = False
             self._vmpp_last_unit = self.vmpp_unit.currentText()
@@ -885,25 +1016,18 @@ class VmppCard(QtWidgets.QGroupBox):
             self.quick_jv_result_labels["Voc (V)"].setText(f"{voc_v:.3f}")
             self.quick_jv_result_labels["Jsc (mA/cm²)"].setText(f"{jsc_ma:.2f}")
             self.quick_jv_result_labels["FF (%)"].setText(f"{ff_pct:.2f}")
-            self.quick_jv_result_labels["Vmpp (V)"].setText(f"{vmpp_v:.4f}")
             self.quick_jv_result_labels["Eff (%)"].setText(f"{eff_pct:.2f}")
+            if self.quantity == "current":
+                self._fill_from_quick_jv_current(metrics, vmpp_v)
+                return
+            self.quick_jv_result_labels["Vmpp (V)"].setText(f"{vmpp_v:.4f}")
 
             # Highlight the Vmpp value in green
             self.quick_jv_result_labels["Vmpp (V)"].setStyleSheet(
                 "font-size: 12px; font-weight: 600; color: #053a46; background: transparent;"
             )
 
-            # Place MPP marker on the plot
-            if self._quick_jv_voltages and self._quick_jv_currents:
-                # Find the measured point closest to Vmpp
-                diffs = [
-                    abs(v - vmpp_v) for v in self._quick_jv_voltages
-                ]
-                idx = diffs.index(min(diffs))
-                self.quick_jv_mpp.setData(
-                    [self._quick_jv_voltages[idx]],
-                    [self._quick_jv_currents[idx]],
-                )
+            self._mark_mpp(vmpp_v)
 
             # Auto-fill the Vmpp field — set source BEFORE setText so
             # _on_vmpp_changed keeps the green "Quick JV" badge.
@@ -919,6 +1043,78 @@ class VmppCard(QtWidgets.QGroupBox):
             QtWidgets.QMessageBox.warning(
                 self, "Quick JV", f"Failed to read Vmpp: {e}"
             )
+
+    def _mark_mpp(self, vmpp_v: float):
+        """Place the MPP marker on the measured point nearest Vmpp."""
+        if self._quick_jv_voltages and self._quick_jv_currents:
+                # Find the measured point closest to Vmpp
+                diffs = [
+                    abs(v - vmpp_v) for v in self._quick_jv_voltages
+                ]
+                idx = diffs.index(min(diffs))
+                self.quick_jv_mpp.setData(
+                    [self._quick_jv_voltages[idx]],
+                    [self._quick_jv_currents[idx]],
+                )
+
+    def _fill_from_quick_jv_current(self, metrics: dict, vmpp_v: float):
+        """Current variant: fill the field with the sweep's unrounded |Impp|.
+
+        Not Jmpp x area -- Jmpp is rounded to 0.001 mA/cm2, ~1 % of a
+        microamp cell's current. The unit follows the size so the number
+        keeps its digits. The sign stays the architecture's; a sweep that
+        generated in the other quadrant is reported, not acted on.
+        """
+        label = self.quick_jv_result_labels[self._text["result"]]
+        impp_a = metrics.get("Impp", float("nan"))
+        if not (math.isfinite(impp_a) and impp_a > 0.0
+                and math.isfinite(vmpp_v)):
+            # NaN behind the contact gate, 0 for a curve that never
+            # generated. "nan" parses as a float, so it must not reach the
+            # field: it would become the setpoint.
+            label.setText("—")
+            self.quick_jv_status.setText(
+                "No maximum power point: the sweep did not show the cell "
+                "generating. The hold current was not changed.")
+            QtWidgets.QMessageBox.warning(
+                self, "Quick JV",
+                "The sweep found no maximum power point (no photocurrent "
+                "above the contact threshold), so there is no Impp to hold. "
+                "Check the contact and the light, or enter the current by "
+                "hand.")
+            return
+
+        unit = self._current_unit_for(impp_a)
+        factor = self._units[unit]
+        label.setText(f"{impp_a / factor:.6g} {unit}")
+        label.setStyleSheet(
+            "font-size: 12px; font-weight: 600; "
+            f"color: {tokens.PRIMARY}; background: transparent;")
+        self._mark_mpp(vmpp_v)
+
+        # Switch the unit without converting the old entry, then fill.
+        self._vmpp_converting = True
+        try:
+            self.vmpp_unit.setCurrentText(unit)
+        finally:
+            self._vmpp_converting = False
+            self._vmpp_last_unit = unit
+        self._vmpp_source = "quick_jv"
+        self.vmpp_input.setText(self._format_entry(impp_a / factor))
+
+        status = f"Impp found: {impp_a / factor:.6g} {unit}"
+        arch = self.architecture()
+        measured = "p-i-n" if vmpp_v < 0 else "n-i-p"
+        if vmpp_v != 0 and measured != arch:
+            quadrant = "Q2" if vmpp_v < 0 else "Q4"
+            logger.warning(
+                f"Quick JV: the cell generated in quadrant {quadrant} (a "
+                f"{measured} curve) but the architecture is {arch}. The hold "
+                f"current keeps the {arch} sign; check the wiring or the "
+                "architecture before starting.")
+            status += (f". Note: the sweep looks {measured}, the "
+                       f"architecture says {arch}.")
+        self.quick_jv_status.setText(status)
 
     def _on_quick_jv_failed(self, message: str):
         """Handle Quick JV worker failure."""

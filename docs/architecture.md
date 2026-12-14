@@ -177,6 +177,14 @@ recovery.
   file bytes, so a hook change that alters SPO fails there.
 - `SpoWorker` is not SPO-specific (Quick JV runs a `JVProcedure` on it);
   SPC reuses it rather than subclassing.
+- The setpoint card (`gui/widgets/vmpp_card.py`, `VmppCard`) is shared by
+  SPO, MPP and (next) SPC. `quantity="voltage"` (default) holds a signed
+  voltage; `quantity="current"` holds the SIZE of a current, and `current()`
+  signs it from the architecture (n-i-p negative, p-i-n positive; the J-V tab
+  in Manual mode, the card's toggle in Quick JV mode). A typed minus or a
+  NaN/inf is invalid, never `abs()`-ed. Quick JV fills the unrounded `Impp`
+  and picks the unit (A / mA / uA) that keeps its digits.
+  `tests/gui/test_vmpp_card_current.py`.
 - Quick JV (to find Vmpp) runs **in memory only** via `SpoWorker`, not the
   PyMeasure Manager.
 - The raw CSV is flushed with `fsync` after every row — crash-safe by design.

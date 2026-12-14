@@ -1,6 +1,6 @@
 # Spec — SPC (constant-current hold) and the Advanced mode drop-down
 
-Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down), 3 (unrounded Impp) and 4 (SPO procedure/report hooks) are built.
+Status: **in progress.** Agreed 2026-12-14; tracks GitHub issue #25. Steps 1 (switch guard), 2 (drop-down), 3 (unrounded Impp), 4 (SPO procedure/report hooks) and 5 (current card) are built.
 
 Two changes, done in this order:
 
