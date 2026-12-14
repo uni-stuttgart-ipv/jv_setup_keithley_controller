@@ -217,6 +217,30 @@ class _HardwareCheckThread(QtCore.QThread):
         self.checked.emit(result)
 
 
+class _MuxReleaseThread(QtCore.QThread):
+    """Switch every MUX relay off and close the port, for Bypass MUX.
+
+    Six relay commands at 0.5 s each: serial I/O the GUI thread must not do.
+    `released` carries the channels whose relay could not be switched off,
+    and an error message if the release failed outright.
+    """
+
+    released = QtCore.pyqtSignal(list, str)
+
+    def __init__(self, instrument_manager, parent=None):
+        super().__init__(parent)
+        self._manager = instrument_manager
+
+    def run(self):
+        try:
+            failed = self._manager.release_mux_for_bypass()
+            error = ""
+        except Exception as exc:                      # noqa: BLE001
+            logger.error(f"Releasing the MUX for bypass failed: {exc}")
+            failed, error = [], str(exc)
+        self.released.emit(list(failed), error)
+
+
 _VISA_RESOURCE_RE = re.compile(
     r"^(ASRL\d+|GPIB\d*::\d+(::\d+)?|TCPIP\d*::[^:]+(::.+)?|USB\d*::.+)::INSTR$",
     re.IGNORECASE)
@@ -447,6 +471,11 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # Connect signals and set initial state
         self.connect_signals()
         self._update_save_directory()
+
+        # Bypass MUX starts off in every new window. Each login builds one,
+        # so logging out and back in (or restarting) always returns to normal
+        # MUX use, even though the instrument manager outlives the window.
+        self._install_bypass_mux()
 
         # Filename validation — buttons disabled until user enters a name
         self._filename_valid = False
@@ -1299,6 +1328,101 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         for tab in (self.instr_tab, self.combined_instr_tab):
             tab.set_address(resource)
 
+    # -------------------------------------------------------------------------
+    # Bypass MUX (issue 21): a cell wired straight to the Keithley
+    # -------------------------------------------------------------------------
+
+    def _install_bypass_mux(self):
+        """Start unticked, and put a "Direct" card beside every channel card.
+
+        Every channel card in the window - J-V, Combined, SPO, MPP, SPC -
+        shares the title "Channel Selection", so one sweep finds them all.
+        """
+        from solarjv_analyzer.gui.widgets.direct_channel_card import (
+            CHANNEL_CARD_TITLE, place_beside,
+        )
+        self._mux_release_thread = None
+        reset = getattr(self.instrument_manager, "set_mux_bypass", None)
+        if reset is not None:
+            reset(False)
+        self._direct_channel_cards = [
+            (card, place_beside(card))
+            for card in self.findChildren(QtWidgets.QGroupBox)
+            if card.title() == CHANNEL_CARD_TITLE
+        ]
+        self._sync_bypass_tabs(False)
+
+    def _bypass_change_refused(self) -> "tuple[str, str] | None":
+        """(title, message) when Bypass MUX may not change now, else None.
+
+        Stricter than switching view: a queued or paused J-V run has its
+        procedures built already, each holding the MUX it will switch, so
+        changing the wiring under it is refused too.
+        """
+        release = self._mux_release_thread
+        if release is not None and release.isRunning():
+            return ("Releasing the MUX",
+                    "The MUX relays are still being switched off.\n\n"
+                    "Try again in a few seconds.")
+        blocked = self._run_blocking("changing Bypass MUX")
+        if blocked:
+            return blocked
+        if (getattr(self.controller, "is_busy", False)
+                or getattr(self.controller, "_combined_mode", False)):
+            return ("Measurement queued",
+                    "A measurement is queued, paused or running.\n\n"
+                    "Let it finish, or abort it, before changing Bypass MUX.")
+        return None
+
+    def _on_bypass_mux_toggled(self, on: bool):
+        """Apply a tick or untick of Bypass MUX from either Instrument tab.
+
+        Checked BEFORE anything changes: refused, both boxes go back to the
+        state in force and nothing else happens.
+        """
+        manager = self.instrument_manager
+        refused = self._bypass_change_refused()
+        if refused:
+            QtWidgets.QMessageBox.information(self, *refused)
+            self._sync_bypass_tabs(manager.mux_bypassed)
+            return
+
+        manager.set_mux_bypass(on)
+        self._sync_bypass_tabs(on)
+        self._show_direct_channel_cards(on)
+        logger.info("Bypass MUX %s.", "ON - measuring the cell wired to the "
+                    "Keithley (Direct)" if on else "off - MUX channels in use")
+        if on:
+            thread = _MuxReleaseThread(manager, parent=self)
+            thread.released.connect(self._on_mux_released)
+            self._mux_release_thread = thread
+            thread.start()
+        self.update_instrument_lights()
+
+    def _on_mux_released(self, failed: list, error: str):
+        """Tell the operator if any relay may still be closed."""
+        if error or failed:
+            what = (f"MUX channel(s) {', '.join(map(str, failed))} could not be "
+                    "switched off" if failed else
+                    f"The MUX could not be released ({error})")
+            QtWidgets.QMessageBox.warning(
+                self, "MUX relays",
+                f"{what}.\n\nA pixel may still be connected to the Keithley. "
+                "Disconnect the MUX board from the Keithley before measuring "
+                "the directly wired cell.")
+        self.update_instrument_lights()
+
+    def _sync_bypass_tabs(self, on: bool):
+        """Keep both Instrument tabs showing the bypass actually in force."""
+        for tab in (self.instr_tab, self.combined_instr_tab):
+            tab.set_bypass_mux(on)
+
+    def _show_direct_channel_cards(self, on: bool):
+        """Swap every channel card for its "Direct" card, or back."""
+        for card, direct in self._direct_channel_cards:
+            card.setVisible(not on)
+            direct.setVisible(on)
+
     def _on_graph_tab_changed(self, index: int):
         """Swap the graph area between the plots (0) and the live log (1)."""
         self.graph_stack.setCurrentIndex(index)
@@ -1649,6 +1773,11 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         hardware_thread = getattr(self, '_hardware_thread', None)
         if hardware_thread is not None and hardware_thread.isRunning():
             hardware_thread.wait(5000)
+        # A Bypass MUX release still switching relays off: let it finish, so
+        # the port is not closed under it (six relays take about 3 s).
+        release = getattr(self, '_mux_release_thread', None)
+        if release is not None and release.isRunning():
+            release.wait(10000)
 
         # 4. Turn off Keithley output and disconnect instruments
         try:
@@ -2166,6 +2295,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # Manual VISA-address override (both Instrument tabs share one target).
         for tab in (self.instr_tab, self.combined_instr_tab):
             tab.address_edited.connect(self._on_address_edited)
+            tab.bypass_mux_toggled.connect(self._on_bypass_mux_toggled)
         self.combined_save_button.clicked.connect(self._save_combined_plots)
 
         # Mode switching is handled by _on_mode_button_click (wired to L1 buttons)
@@ -2459,6 +2589,12 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
         k_color = '#10b981' if k_connected else '#ef4444' # Updated to modern success/danger hex colors
         m_color = '#10b981' if m_connected else '#ef4444'
+        m_text = "Connected" if m_connected else "Not connected"
+        # Bypassed is neither: the MUX is deliberately out of use. Green
+        # would claim a connection and red an error, so it is grey.
+        if getattr(self.instrument_manager, "mux_bypassed", False) is True:
+            from solarjv_analyzer.gui.theme import tokens
+            m_color, m_text = tokens.OUTLINE_VARIANT, "Bypassed"
 
         self.keithley_light.setStyleSheet(f"border-radius:6px; background:{k_color};")
         self.mux_light.setStyleSheet(f"border-radius:6px; background:{m_color};")
@@ -2467,8 +2603,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         # for anyone who cannot rely on red-versus-green.
         self.keithley_light.setToolTip(
             "Keithley: " + ("Connected" if k_connected else "Not connected"))
-        self.mux_light.setToolTip(
-            "MUX: " + ("Connected" if m_connected else "Not connected"))
+        self.mux_light.setToolTip("MUX: " + m_text)
 
     # -------------------------------------------------------------------------
     # Live hardware status
@@ -2540,16 +2675,18 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         the run's own messages.
         """
         self._hardware_status = status
+        bypassed = getattr(self.instrument_manager, "mux_bypassed", False) is True
         state = (bool(status.get('keithley_connected')),
-                 bool(status.get('mux_connected')))
+                 bool(status.get('mux_connected')), bypassed)
         if state != getattr(self, '_last_hardware_state', None):
             self._last_hardware_state = state
-            keithley_ok, mux_ok = state
+            keithley_ok, mux_ok, _ = state
             logger.info(
                 "Hardware status - Keithley: %s (%s%s); MUX: %s (%s%s)%s",
                 "connected" if keithley_ok else "NOT connected",
                 status.get('keithley_port', '?'),
                 f", {status['keithley_description']}" if status.get('keithley_description') else "",
+                "bypassed" if bypassed else
                 "connected" if mux_ok else "NOT connected",
                 status.get('mux_port', '?'),
                 f", {status['mux_description']}" if status.get('mux_description') else "",
@@ -2689,7 +2826,8 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         """Fill the combined tab's chips from a loaded SPO or MPP report."""
         channel = metrics.get("channel")
         self.combined_mpp_channel.setText(
-            str(int(channel)) if isinstance(channel, (int, float)) else "—")
+            str(int(channel)) if isinstance(channel, (int, float))
+            else channel if isinstance(channel, str) and channel else "—")
         self.combined_mpp_start.setText(_signed_mv(start_v))
         self.combined_mpp_tracked.setText(tracked_text)
         self.combined_mpp_power.setText(

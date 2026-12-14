@@ -2146,7 +2146,8 @@ class AppController:
             channel_label.setText("—")
             start_label.setText("— mV")
             return
-        channel_label.setText(f"Ch {int(channel)}")
+        channel_label.setText(
+            DIRECT_LABEL if self._run_direct else f"Ch {int(channel)}")
         start_label.setText(f"{float(start_voltage) * 1000.0:+.1f} mV")
 
     def _reset_combined_state(self):

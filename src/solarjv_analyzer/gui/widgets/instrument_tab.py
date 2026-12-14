@@ -6,6 +6,7 @@ Provides controls for Keithley 2400 instrument settings including:
 - Auto-calculated NPLC display
 - Measurement range selection
 - Sense mode (2-wire / 4-wire)
+- Bypass MUX (cell wired straight to the Keithley)
 """
 
 from PyQt5 import QtCore, QtWidgets
@@ -24,6 +25,11 @@ class InstrumentTab(QtWidgets.QWidget):
     #: The window applies it — this widget cannot know whether a sweep is
     #: running, and swapping the address mid-measurement must not happen.
     address_edited = QtCore.pyqtSignal(str)
+
+    #: Emitted when the operator ticks or unticks "Bypass MUX". As with the
+    #: address, the window decides: it refuses the change during a run and
+    #: keeps the two Instrument tabs (Combined, Advanced) in step.
+    bypass_mux_toggled = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent=None):
         """Initialize the instrument configuration tab."""
@@ -86,6 +92,21 @@ class InstrumentTab(QtWidgets.QWidget):
         self.sense_mode.setCurrentText("4-wire")  # Kelvin remote sense: correct for solar-cell J-V
         layout.addRow("Sense Mode:", self.sense_mode)
 
+        # Bypass MUX: for a cell (e.g. a tandem) clipped straight onto the
+        # Keithley. Never saved - it resets on logout and on restart, so a
+        # bypass left on cannot affect the next multi-pixel run.
+        self.bypass_mux = QtWidgets.QCheckBox("Bypass MUX")
+        self.bypass_mux.setToolTip(
+            "Measure a cell wired straight to the Keithley, with no MUX.\n"
+            "Every MUX relay is switched off and the MUX is released; runs\n"
+            "measure that one cell and its reports say Direct.\n"
+            "Disconnect the MUX board from the Keithley first, or a pixel\n"
+            "can end up in parallel with the cell.\n"
+            "Applies to this session only - logout or restart clears it."
+        )
+        self.bypass_mux.toggled.connect(self.bypass_mux_toggled)
+        layout.addRow("", self.bypass_mux)
+
     # -------------------------------------------------------------------------
     # Address override
     # -------------------------------------------------------------------------
@@ -103,6 +124,12 @@ class InstrumentTab(QtWidgets.QWidget):
         blocked = self.gpib_address.blockSignals(True)
         self.gpib_address.setText(self._applied_address)
         self.gpib_address.blockSignals(blocked)
+
+    def set_bypass_mux(self, on: bool):
+        """Show the bypass state without re-emitting (used to mirror/revert)."""
+        blocked = self.bypass_mux.blockSignals(True)
+        self.bypass_mux.setChecked(bool(on))
+        self.bypass_mux.blockSignals(blocked)
 
     # -------------------------------------------------------------------------
     # NPLC Management

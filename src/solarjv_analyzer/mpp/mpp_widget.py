@@ -25,6 +25,7 @@ from solarjv_analyzer.gui.widgets.mpp_settings_group import (  # noqa: F401
     MppSettingsGroup,
 )
 from solarjv_analyzer.gui.widgets.single_channel_selector import SingleChannelSelector
+from solarjv_analyzer.utils.channel_label import DIRECT_LABEL
 from solarjv_analyzer.gui.widgets.notes_section import NotesSection
 from solarjv_analyzer.gui.widgets.vmpp_card import VmppCard
 
@@ -346,7 +347,9 @@ class MppWidget(QtWidgets.QWidget):
                 try:
                     metrics["channel"] = int(float(values[0]))
                 except (ValueError, IndexError):
-                    pass
+                    # A Bypass MUX report names no pixel: keep its "Direct".
+                    if values and values[0].strip() == DIRECT_LABEL:
+                        metrics["channel"] = DIRECT_LABEL
                 for label, value in zip(labels, values[1:]):
                     name = label.split(" (")[0].strip()
                     try:
