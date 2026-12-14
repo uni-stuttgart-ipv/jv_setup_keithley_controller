@@ -11,6 +11,7 @@ from PyQt5 import QtWidgets, QtCore
 
 from .toggle_switch import ToggleSwitch
 from .channel_pinout import build_pinout_label
+from .notes_section import NotesSection
 
 
 class ParameterTab(QtWidgets.QWidget):
@@ -139,35 +140,13 @@ class ParameterTab(QtWidgets.QWidget):
         # Channel Selection
         self._create_channel_selector(layout)
 
-        # Notes section — with a styled heading matching CombinedTab
-        notes_heading = QtWidgets.QLabel("Notes")
-        notes_heading.setStyleSheet(
-            "font-weight: 600; font-size: 13px; color: #0f172a;"
-            " background: transparent; padding: 8px 0 4px 0;"
-        )
-
-        self.notes_field = QtWidgets.QTextEdit()
-        self.notes_field.setObjectName("notes_field")
-        self.notes_field.setPlaceholderText("Enter any notes or comments...")
-        self.notes_field.setFixedHeight(80)
-        self.save_notes_checkbox = QtWidgets.QCheckBox("Save in file")
-        self.save_notes_checkbox.setChecked(True)
-        self.clear_notes_button = QtWidgets.QPushButton("Clear")
-        self.clear_notes_button.clicked.connect(self._clear_notes)
-
-        notes_widget = QtWidgets.QWidget()
-        notes_layout = QtWidgets.QVBoxLayout(notes_widget)
-        notes_layout.setContentsMargins(0, 0, 0, 0)
-        notes_layout.setSpacing(4)
-        notes_layout.addWidget(notes_heading)
-        notes_layout.addWidget(self.notes_field)
-        notes_controls = QtWidgets.QHBoxLayout()
-        notes_controls.addWidget(self.save_notes_checkbox)
-        notes_controls.addStretch(1)
-        notes_controls.addWidget(self.clear_notes_button)
-        notes_layout.addLayout(notes_controls)
-
-        layout.addRow(notes_widget)
+        # Notes: the section every measurement view shares. The names below
+        # are what the controller and CombinedTab read.
+        self.notes_section = NotesSection()
+        self.notes_field = self.notes_section.notes_field
+        self.save_notes_checkbox = self.notes_section.save_notes_checkbox
+        self.clear_notes_button = self.notes_section.clear_notes_button
+        layout.addRow(self.notes_section)
 
         # Estimated Time Display
         self.estimated_time_label = QtWidgets.QLabel("Estimated sweep time: --")
@@ -294,10 +273,6 @@ class ParameterTab(QtWidgets.QWidget):
         layout.addWidget(input_field)
         layout.addWidget(combo_box)
         return container
-
-    def _clear_notes(self):
-        """Clear the notes text field."""
-        self.notes_field.clear()
 
     # -------------------------------------------------------------------------
     # Time Estimation
@@ -494,9 +469,7 @@ class ParameterTab(QtWidgets.QWidget):
         elif area_unit == "m²":
             area *= 10000.0
             
-        # Notes
-        notes_text = self.notes_field.toPlainText().strip()
-        save_notes = self.save_notes_checkbox.isChecked()
+        notes_text, save_notes = self.notes_section.values()
 
         return {
             'start_voltage': start_v,
@@ -506,7 +479,7 @@ class ParameterTab(QtWidgets.QWidget):
             'compliance_current': compliance,
             'device_area': area,
             'architecture': "p-i-n" if self.architecture_toggle.isChecked() else "n-i-p",
-            'notes_text': notes_text if save_notes else '',
+            'notes_text': notes_text,
             'save_notes': save_notes,
         }
 
