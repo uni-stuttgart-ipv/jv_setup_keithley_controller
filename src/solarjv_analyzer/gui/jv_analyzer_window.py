@@ -549,13 +549,13 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         self._mode_btn_jvspo.setChecked(True)
         self._mode_btn_jvspo.setCursor(QtCore.Qt.PointingHandCursor)
         self._mode_btn_jvspo.setStyleSheet(L1_TAB_STYLE)
-        self._mode_btn_jvspo.clicked.connect(lambda: self._on_mode_button_click(0))
+        self._mode_btn_jvspo.clicked.connect(lambda: self._on_mode_tab_clicked(0))
 
         self._mode_btn_adv = QtWidgets.QPushButton("Advanced")
         self._mode_btn_adv.setCheckable(True)
         self._mode_btn_adv.setCursor(QtCore.Qt.PointingHandCursor)
         self._mode_btn_adv.setStyleSheet(L1_TAB_STYLE)
-        self._mode_btn_adv.clicked.connect(lambda: self._on_mode_button_click(1))
+        self._mode_btn_adv.clicked.connect(lambda: self._on_mode_tab_clicked(1))
 
         self._mode_btn_group = QtWidgets.QButtonGroup(self)
         self._mode_btn_group.setExclusive(True)
@@ -1788,6 +1788,25 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 plot_frame.setFrameShape(QtWidgets.QFrame.NoFrame)
                 plot_frame.setLineWidth(0)
                 plot_frame.setMidLineWidth(0)
+
+    def _on_mode_tab_clicked(self, index: int):
+        """The operator clicked JV + MPP (0) or Advanced (1).
+
+        Refused while a measurement is running: the other tab hides that
+        run's Abort button with the source on (AUDIT A6). Same rule as the
+        Advanced drop-down. Code that switches tabs itself calls
+        `_on_mode_button_click` directly.
+        """
+        current = self.sidebar_mode_tabs.currentIndex()
+        if index != current:
+            blocked = self._run_blocking("switching tabs")
+            if blocked:
+                QtWidgets.QMessageBox.warning(self, *blocked)
+                # The button group has already moved the check; put it back.
+                self._mode_btn_jvspo.setChecked(current == 0)
+                self._mode_btn_adv.setChecked(current == 1)
+                return
+        self._on_mode_button_click(index)
 
     def _on_mode_button_click(self, index: int):
         """Called when JV+SPO (0) or Advanced (1) mode button is clicked.

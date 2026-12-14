@@ -627,3 +627,70 @@ def test_the_selector_takes_its_colours_from_the_theme_tokens():
     with open(mode_selector.__file__, encoding="utf-8") as handle:
         source = handle.read()
     assert not re.search(r"#[0-9a-fA-F]{6}\b", source)
+
+
+# --- the JV + MPP / Advanced tabs (AUDIT A6) --------------------------------
+
+def _running(window, monkeypatch, what):
+    """Pretend `what` is running, the way each run reports itself."""
+    if what == "jv":
+        monkeypatch.setattr(window, "_jv_is_busy", lambda: True)
+    elif what == "spc":
+        monkeypatch.setattr(window.controller.spc, "running", True)
+    else:
+        monkeypatch.setattr(window.controller, f"{what}_running", True,
+                            raising=False)
+
+
+@pytest.mark.parametrize("what", ["spo", "mpp", "spc", "jv"])
+def test_leaving_advanced_is_refused_while_a_run_is_on(window, app, monkeypatch, what):
+    """Clicking JV + MPP mid-run hid the run's Abort button with the source
+    on (AUDIT A6). The drop-down refused; the tabs did not."""
+    if what != "jv":
+        window._show_mode(what)
+    app.processEvents()
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a[1]))
+    _running(window, monkeypatch, what)
+
+    window._mode_btn_jvspo.click()
+    app.processEvents()
+
+    assert warned, "leaving mid-run should warn"
+    assert window.sidebar_mode_tabs.currentIndex() == ADVANCED_TAB
+    assert window._mode_btn_adv.isChecked() and not window._mode_btn_jvspo.isChecked()
+    assert window._active_mode == (what if what != "jv" else "jv")
+
+
+@pytest.mark.parametrize("what", ["mpp", "jv"])
+def test_leaving_the_combined_tab_is_refused_while_a_run_is_on(
+        window, app, monkeypatch, what):
+    """The combined run (sweeps, then MPP) has its Abort on the JV + MPP tab."""
+    window._on_mode_button_click(0)
+    app.processEvents()
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a[1]))
+    _running(window, monkeypatch, what)
+
+    window._mode_btn_adv.click()
+    app.processEvents()
+
+    assert warned
+    assert window.sidebar_mode_tabs.currentIndex() == 0
+    assert window._mode_btn_jvspo.isChecked() and not window._mode_btn_adv.isChecked()
+
+
+def test_the_tabs_switch_when_nothing_runs(window, app, monkeypatch):
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a))
+
+    window._mode_btn_jvspo.click()
+    app.processEvents()
+    assert window.sidebar_mode_tabs.currentIndex() == 0
+    window._mode_btn_adv.click()
+    app.processEvents()
+    assert window.sidebar_mode_tabs.currentIndex() == ADVANCED_TAB
+    assert warned == []
