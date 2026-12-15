@@ -238,3 +238,34 @@ def test_get_keithley_closes_the_adapter_when_init_fails(monkeypatch):
         im.get_keithley("ASRL3::INSTR")
 
     assert closed, "the VISA adapter leaked after a failed initialisation"
+
+
+def test_a_failed_mux_connect_holds_nothing_and_is_retried(monkeypatch):
+    """A failed connect used to leave a controller whose port never opened.
+    It read as alive, so the next connect_mux() kept it, and the first
+    channel switch of the next run failed with 'MUX serial port not
+    connected'. Nothing is held now, and the next connect tries again."""
+    monkeypatch.setattr(
+        "solarjv_analyzer.instruments.port_resolver.refresh_if_unconfirmed",
+        lambda busy_ports=None: None)
+    attempts = []
+
+    class _Unplugged:
+        def __init__(self, port):
+            self.ser = None
+
+        def connect(self):
+            attempts.append(1)
+            raise OSError("could not open port")
+
+    monkeypatch.setattr(
+        "solarjv_analyzer.instruments.instrument_manager.MuxController",
+        _Unplugged)
+    mgr = InstrumentManager()
+    with pytest.raises(OSError):
+        mgr.connect_mux()
+    assert mgr.mux is None
+    assert not mgr.is_mux_alive()
+    with pytest.raises(OSError):
+        mgr.connect_mux()
+    assert len(attempts) == 2, "the second connect never tried the port"

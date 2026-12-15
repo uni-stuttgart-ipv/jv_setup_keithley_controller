@@ -275,8 +275,12 @@ class InstrumentManager:
         # adapter may simply have been plugged in since. Enumeration only; it
         # never opens a port, so this is safe on the GUI thread.
         refresh_if_unconfirmed(busy_ports=self._ports_in_use())
-        self._mux = MuxController(port=active_mux_port())
-        self._mux.connect()
+        # Held only once the port is open. Storing it first left a controller
+        # with no port after a failed connect; it read as alive, so the next
+        # connect_mux() kept it and every channel switch then failed.
+        mux = MuxController(port=active_mux_port())
+        mux.connect()
+        self._mux = mux
 
     def connect_keithley(self, simulation=False):
         """
