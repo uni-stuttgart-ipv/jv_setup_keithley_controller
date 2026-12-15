@@ -7,6 +7,7 @@ including parameter input, instrument control, live plotting, and log display.
 
 import logging
 import re
+import threading
 import os
 import sys
 from datetime import datetime
@@ -1623,12 +1624,18 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
     def _confirm_logout(self):
         """Ask the user to confirm logout, then emit logged_out if accepted."""
-        # Guard running SPO
+        # Every run below is aborted AND joined before `logged_out`: logout
+        # disconnects the Keithley at once, and closeEvent (which also joins)
+        # runs only after that. Abort alone just sets a flag.
         if getattr(self.controller, 'spo_running', False):
             if not self._confirm_abort_spo(
                 "An SPO measurement is currently running.\n\n"
                 "Logging out will abort it and save the partial data. Continue?"
             ):
+                return
+            if not self._wait_for_run(
+                    getattr(self.controller, '_spo_worker', None), 15.0):
+                self._refuse_logout_still_stopping("The SPO hold")
                 return
 
         if getattr(self.controller, 'mpp_running', False):
@@ -1636,6 +1643,10 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 "An MPP measurement is currently running.\n\n"
                 "Logging out will abort it and save the partial data. Continue?"
             ):
+                return
+            if not self._wait_for_run(
+                    getattr(self.controller, '_mpp_worker', None), 15.0):
+                self._refuse_logout_still_stopping("The MPP run")
                 return
 
         spc = getattr(self.controller, 'spc', None)
@@ -1685,7 +1696,20 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 return
             # Abort the running measurement before logout
             if jv_busy:
-                self.controller.manager.abort()
+                # A paused queue has no sweep running, and Manager.abort()
+                # raises then; a sweep already told to stop (an earlier
+                # "Still Stopping") must not be aborted twice.
+                sweep = getattr(self.controller.manager, '_worker', None)
+                if sweep is not None and not sweep.should_stop():
+                    try:
+                        self.controller.manager.abort()
+                    except Exception as exc:          # noqa: BLE001
+                        logger.warning(f"J-V abort at logout failed: {exc}")
+                # The sweep is one blocking :READ? that abort cannot cut
+                # short (AUDIT C3), so it may take a while to end.
+                if not self._wait_for_run(sweep, 30.0):
+                    self._refuse_logout_still_stopping("The J-V sweep")
+                    return
             # Join each sweep too: logout disconnects the Keithley next.
             for card in quick_jv_cards:
                 worker = getattr(card, '_quick_jv_worker', None)
@@ -1707,6 +1731,21 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         )
         if reply == QtWidgets.QMessageBox.Yes:
             self.logged_out.emit()
+
+    @staticmethod
+    def _wait_for_run(worker, timeout_s: float) -> bool:
+        """Wait up to `timeout_s` for an aborted run's worker to end.
+
+        True when it has ended, or there is none. A QThread (SPO, MPP) is
+        waited on; pymeasure's J-V Worker is a plain thread, joined as one --
+        its own join() returns at once once the stop flag is set.
+        """
+        if worker is None:
+            return True
+        if hasattr(worker, 'wait'):
+            return bool(worker.wait(int(timeout_s * 1000)))
+        threading.Thread.join(worker, timeout_s)
+        return not worker.is_alive()
 
     def _refuse_logout_still_stopping(self, what: str):
         """A run asked to stop has not stopped yet: logging out now would

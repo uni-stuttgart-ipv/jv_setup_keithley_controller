@@ -1,4 +1,4 @@
-"""Logout stops a running SPC hold or Quick JV *before* it disconnects.
+"""Logout stops every running measurement *before* it disconnects.
 
 `logged_out` leads to `auth_logout()`, which closes the Keithley at once;
 the window's `closeEvent` (which also joins workers) only runs after that.
@@ -8,6 +8,7 @@ source possibly on.
 """
 
 import logging
+import threading
 
 import pytest
 
@@ -142,3 +143,94 @@ def test_logout_waits_out_a_run_that_has_not_stopped(window, monkeypatch, where)
     assert worker.aborted
     assert emitted == [], "logged out with the run still talking to the Keithley"
     assert warnings == ["Still Stopping"]
+
+
+@pytest.mark.parametrize("mode", ["spo", "mpp"])
+def test_logout_joins_a_running_spo_or_mpp_before_disconnecting(window, mode):
+    c = window.controller
+    worker = _Worker()
+    setattr(c, f"{mode}_running", True)
+    setattr(c, f"_{mode}_worker", worker)
+    try:
+        assert _joined_at_logout(window, worker)
+        assert worker.aborted
+    finally:
+        setattr(c, f"{mode}_running", False)
+        setattr(c, f"_{mode}_worker", None)
+
+
+class _Sweep(threading.Thread):
+    """pymeasure's J-V Worker: a plain thread whose stop() sets a flag. The
+    thread ends only once `release` is set (the sweep's :READ? returning)."""
+
+    def __init__(self, ends_on_stop=True):
+        super().__init__(daemon=True)
+        self._stop_flag = threading.Event()
+        self.release = threading.Event()
+        self.ends_on_stop = ends_on_stop
+
+    def run(self):
+        self.release.wait(5)
+
+    def stop(self):
+        self._stop_flag.set()
+        if self.ends_on_stop:
+            self.release.set()
+
+    def should_stop(self):
+        return self._stop_flag.is_set()
+
+
+def test_logout_joins_a_running_jv_sweep(window, monkeypatch):
+    c = window.controller
+    sweep = _Sweep()
+    sweep.start()
+    monkeypatch.setattr(c.manager, "_worker", sweep, raising=False)
+    monkeypatch.setattr(c.manager, "abort", lambda: sweep.stop())
+    c.is_busy = True
+    seen = []
+    window.logged_out.connect(lambda: seen.append(sweep.is_alive()))
+    try:
+        window._confirm_logout()
+    finally:
+        c.is_busy = False
+    assert seen == [False], "logged out while the sweep was still running"
+
+
+def test_logout_is_refused_while_a_jv_sweep_is_still_stopping(window, monkeypatch):
+    monkeypatch.setattr(
+        "solarjv_analyzer.gui.jv_analyzer_window.JVAnalyzerWindow._wait_for_run",
+        staticmethod(lambda worker, timeout_s: worker is None))
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", staticmethod(
+        lambda parent, title, text, *a, **k: warnings.append(title)))
+    c = window.controller
+    sweep = _Sweep(ends_on_stop=False)
+    monkeypatch.setattr(c.manager, "_worker", sweep, raising=False)
+    monkeypatch.setattr(c.manager, "abort", lambda: sweep.stop())
+    emitted = []
+    window.logged_out.connect(lambda: emitted.append(True))
+    c.is_busy = True
+    try:
+        window._confirm_logout()
+    finally:
+        c.is_busy = False
+    assert sweep.should_stop()
+    assert emitted == [] and warnings == ["Still Stopping"]
+
+
+def test_logout_from_a_paused_queue_does_not_abort(window, monkeypatch):
+    """A paused queue: busy, but no sweep running. Manager.abort() would
+    raise in a Qt slot; logout just goes ahead."""
+    c = window.controller
+    monkeypatch.setattr(c.manager, "_worker", None, raising=False)
+    calls = []
+    monkeypatch.setattr(c.manager, "abort", lambda: calls.append(1))
+    emitted = []
+    window.logged_out.connect(lambda: emitted.append(True))
+    c.is_busy = True
+    try:
+        window._confirm_logout()
+    finally:
+        c.is_busy = False
+    assert calls == [] and emitted == [True]
