@@ -1647,6 +1647,11 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             ):
                 return
             spc.abort()
+            # Abort only sets a flag. Logout disconnects the Keithley next,
+            # so wait for the worker to leave its :READ? and switch the
+            # output off first -- as closeEvent does, which runs too late.
+            if spc.worker is not None:
+                spc.worker.wait(15000)
 
         # Guard running JV queue or Quick JV.
         #
@@ -1661,10 +1666,10 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             and not getattr(self.controller, 'mpp_running', False)
             and not getattr(self.controller, 'spc_running', False)
         )
-        quick_jv_running = (
-            hasattr(self, 'spo_param_tab')
-            and getattr(self.spo_param_tab, '_quick_jv_running', False)
-        )
+        # Every setpoint card can run a Quick JV (SPO, MPP and SPC), not
+        # only SPO's: one missed here was disconnected mid-sweep.
+        quick_jv_cards = self._running_quick_jv_cards()
+        quick_jv_running = bool(quick_jv_cards)
         if jv_busy or quick_jv_running:
             reply = QtWidgets.QMessageBox.question(
                 self,
@@ -1680,10 +1685,12 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             # Abort the running measurement before logout
             if jv_busy:
                 self.controller.manager.abort()
-            if quick_jv_running and hasattr(self.spo_param_tab, '_quick_jv_worker'):
-                worker = self.spo_param_tab._quick_jv_worker
+            # Join each sweep too: logout disconnects the Keithley next.
+            for card in quick_jv_cards:
+                worker = getattr(card, '_quick_jv_worker', None)
                 if worker is not None:
                     worker.abort()
+                    worker.wait(10000)
 
         reply = QtWidgets.QMessageBox.question(
             self,
@@ -1695,6 +1702,16 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         )
         if reply == QtWidgets.QMessageBox.Yes:
             self.logged_out.emit()
+
+    def _running_quick_jv_cards(self) -> list:
+        """The setpoint cards (SPO, MPP, SPC) with a Quick JV running."""
+        cards = []
+        for tab_name in ('spo_param_tab', 'mpp_param_tab', 'spc_param_tab'):
+            tab = getattr(self, tab_name, None)
+            card = getattr(tab, 'vmpp_card', None) if tab is not None else None
+            if card is not None and getattr(card, '_quick_jv_running', False):
+                cards.append(card)
+        return cards
 
     def closeEvent(self, event):
         """Handle window close (X button): safely abort any running
