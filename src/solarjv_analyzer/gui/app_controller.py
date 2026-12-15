@@ -103,7 +103,7 @@ class AppController:
         """
         self.view = view
         # True while the current J-V run measures one cell wired straight to
-        # the Keithley (Bypass MUX). Set when each run starts; the box cannot
+        # the Keithley (Bypass MUX). Set when each run starts; the switch cannot
         # change during a run, so it holds until the run's reports are written.
         self._run_direct = False
         self.finished_experiment_count = 0

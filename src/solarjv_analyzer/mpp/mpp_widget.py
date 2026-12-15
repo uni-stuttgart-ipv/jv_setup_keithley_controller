@@ -403,7 +403,10 @@ class MppWidget(QtWidgets.QWidget):
         self._report_path = None
         self.power_curve.setData([], [])
         self.voltage_curve.setData([], [])
-        self.channel_label.setText(str(self.param_tab.get_selected_channel()))
+        bypassed = getattr(getattr(self.main_window, "instrument_manager", None),
+                           "mux_bypassed", False) is True
+        self.channel_label.setText(
+            DIRECT_LABEL if bypassed else str(self.param_tab.get_selected_channel()))
         self.tracked_label.setText("--")
         self.mean_power_label.setText("--")
         self.drift_label.setText("--")

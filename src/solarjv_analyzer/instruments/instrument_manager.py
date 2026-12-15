@@ -17,7 +17,8 @@ MUX bypass
 ----------
 A tandem (or any single cell) can be wired straight to the Keithley with no
 MUX. ``set_mux_bypass(True)`` makes the manager the one place that knows:
-``mux`` reads ``None`` from that moment, ``connect_mux()`` does nothing, and
+``mux`` reads ``None`` from that moment, ``connect_mux()`` opens nothing (it
+only waits for a release still in progress), and
 ``release_mux_for_bypass()`` (run off the GUI thread) switches every relay
 off and closes the port. Every run type already reads ``manager.mux`` and
 calls ``connect_mux()``, so none of them needs its own bypass check - and a
@@ -301,13 +302,17 @@ class InstrumentManager:
         """Disconnect the multiplexer and release the serial port.
 
         Closes a MUX hidden by the bypass too, so quitting never leaks a port.
+        Waits (on a lock, at most ~3 s) for a bypass release still switching
+        relays off: logout disconnects before the window waits for that
+        release, and closing the port under it would leave relays on.
         """
-        if self._mux:
-            try:
-                self._mux.close()
-            except Exception as e:
-                log.error(f"Error disconnecting MUX: {e}")
-            self._mux = None
+        with self._mux_lock:
+            if self._mux:
+                try:
+                    self._mux.close()
+                except Exception as e:
+                    log.error(f"Error disconnecting MUX: {e}")
+                self._mux = None
 
     def disconnect_keithley(self):
         """Disconnect the Keithley and release the VISA resource."""

@@ -13,6 +13,7 @@ from PyQt5 import QtWidgets
 from solarjv_analyzer.spc.spc_analysis import SPC_METRICS_UNITS, compute_spc_metrics
 from solarjv_analyzer.spc.spc_procedure import SpcProcedure
 from solarjv_analyzer.spo.spo_procedure import SpoWorker
+from solarjv_analyzer.utils.channel_label import channel_label
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,8 @@ class SpcRunner:
         self.start_button.setEnabled(False)
         self.abort_button.setEnabled(True)
         self.worker.start()
-        logger.info(f"SPC started on Channel {params['active_channel']} at "
+        channel = channel_label(params["active_channel"], procedure.mux_bypassed)
+        logger.info(f"SPC started on Channel {channel} at "
                     f"{params['hold_current']:+.6g} A ({settings['architecture']})")
 
     def abort(self):

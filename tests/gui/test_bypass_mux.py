@@ -272,3 +272,32 @@ def test_the_combined_mpp_readout_says_direct(window):
     c._run_direct = False
     c._show_combined_mpp_setpoint(3, -0.85)
     assert window.combined_mpp_channel.text() == "Ch 3"
+
+
+def test_a_relay_warning_after_cancel_gives_mux_advice(window, messages,
+                                                       monkeypatch):
+    """The release ran while the question was open, a relay stayed on, and
+    the operator cancelled: the advice is about the MUX, not a direct cell."""
+    mux = _Mux()
+    mux.open_all = lambda channels=range(1, 7): [2]
+    window.instrument_manager.mux = mux
+
+    def _question(parent, title, text, *a, **kw):
+        window._mux_release_thread.wait(5000)
+        QtWidgets.QApplication.processEvents()      # deliver `released`
+        messages.append(("question", title, text))
+        return QtWidgets.QMessageBox.Cancel
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(_question))
+    _tick(window, window.instr_tab)
+    warnings = _warnings(messages)
+    assert [m[1] for m in warnings] == ["MUX relays"]
+    assert "directly wired cell" not in warnings[0][2]
+    assert "next run" in warnings[0][2]
+
+
+def test_the_mpp_readout_says_direct_when_bypassed(window, messages):
+    _tick(window, window.instr_tab)
+    window.mpp_widget.start_mpp()
+    assert window.mpp_widget.channel_label.text() == "Direct"
+    window.mpp_widget._running = False

@@ -226,3 +226,20 @@ def test_a_run_waits_for_relays_still_being_switched_off(no_port_probe):
     t.join(2)
     assert done.is_set()
     assert mgr.mux is None
+
+
+def test_logout_disconnect_waits_for_the_release(no_port_probe):
+    """Logout disconnects the MUX before the window waits for a release, so
+    disconnect_mux() itself must not close the port under one."""
+    mgr = InstrumentManager()
+    mux = _RelayMux()
+    mgr.mux = mux
+    mgr._mux_lock.acquire()                 # a release in progress
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (mgr.disconnect_mux(), done.set()))
+    t.start()
+    assert not done.wait(0.2), "the port was closed under the release"
+    assert mux.ser.is_open
+    mgr._mux_lock.release()
+    t.join(2)
+    assert done.is_set() and not mux.ser.is_open

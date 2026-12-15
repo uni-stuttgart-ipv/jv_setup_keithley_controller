@@ -1,7 +1,7 @@
 """
 How a channel is named in file names and reports, including the MUX bypass.
 
-With "Bypass MUX" ticked the cell is wired straight to the Keithley: there is
+With "Bypass MUX" on, the cell is wired straight to the Keithley: there is
 no MUX and no pixel number. Internally that cell is still channel 1, so
 colours, dictionary keys and the procedures' ``active_channel`` keep working;
 only the text changes. File names say ``direct`` instead of ``chN`` and the

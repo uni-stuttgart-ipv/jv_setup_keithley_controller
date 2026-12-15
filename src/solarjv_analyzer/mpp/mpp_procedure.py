@@ -38,7 +38,7 @@ from pymeasure.experiment.parameters import (
     BooleanParameter, FloatParameter, IntegerParameter)
 
 from solarjv_analyzer.procedures.jv_procedure import JVProcedure
-from solarjv_analyzer.utils.channel_label import channel_file_tag
+from solarjv_analyzer.utils.channel_label import channel_file_tag, channel_label
 from solarjv_analyzer.utils.directory_manager import DirectoryManager
 from solarjv_analyzer.mpp.mpp_report import MppReport
 
@@ -235,7 +235,8 @@ class MppProcedure(JVProcedure):
         step = abs(float(self.probe_step)) / 1000.0
 
         logger.info(
-            f"Starting MPP on Channel {channel}: start={float(self.start_voltage)} V, "
+            f"Starting MPP on Channel {channel_label(channel, self.mux_bypassed)}: "
+            f"start={float(self.start_voltage)} V, "
             f"run={duration:.0f}s, step={step * 1000:.0f} mV, "
             f"probe every {float(self.probe_interval):.0f}s, "
             f"threshold={'on' if self.use_noise_threshold else 'off'}")

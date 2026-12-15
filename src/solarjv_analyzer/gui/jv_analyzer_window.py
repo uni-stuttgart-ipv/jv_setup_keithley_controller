@@ -1401,6 +1401,9 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         manager.set_mux_bypass(on)
         self._sync_bypass_tabs(on)
         if on:
+            # The last release has finished (a running one refuses the change).
+            if self._mux_release_thread is not None:
+                self._mux_release_thread.deleteLater()
             thread = _MuxReleaseThread(manager, parent=self)
             thread.released.connect(self._on_mux_released)
             self._mux_release_thread = thread
@@ -1446,11 +1449,15 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             what = (f"MUX channel(s) {', '.join(map(str, failed))} could not be "
                     "switched off" if failed else
                     f"The MUX could not be released ({error})")
+            advice = ("Disconnect the MUX board from the Keithley before "
+                      "measuring the directly wired cell."
+                      if self.instrument_manager.mux_bypassed else
+                      "The next run switches the MUX channels again; check "
+                      "the MUX if this keeps happening.")
             QtWidgets.QMessageBox.warning(
                 self, "MUX relays",
                 f"{what}.\n\nA pixel may still be connected to the Keithley. "
-                "Disconnect the MUX board from the Keithley before measuring "
-                "the directly wired cell.")
+                + advice)
 
     def _sync_bypass_tabs(self, on: bool):
         """Keep both Instrument tabs showing the bypass actually in force."""
