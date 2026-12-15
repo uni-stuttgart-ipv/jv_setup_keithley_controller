@@ -69,11 +69,20 @@ class SpcProcedure(SpoProcedure):
             self._write(f":SENS:VOLT:RANG {float(self.measure_range)}", "Measure range")
 
     def _measure_point(self):
-        """Mean of `averages` readings."""
+        """Mean of `averages` readings.
+
+        Notes whether ANY reading was at the voltage limit: averaged with
+        real readings, a clipped one pulls the mean below the 0.99 rule, and
+        the sample would be logged "OK" at a voltage the cell never had.
+        """
         count = max(1, int(self.averages))
         readings = [super(SpcProcedure, self)._measure_point() for _ in range(count)]
+        self._any_reading_at_limit = any(self._at_limit(v) for v, _ in readings)
         return (sum(v for v, _ in readings) / count,
                 sum(i for _, i in readings) / count)
+
+    def _at_limit(self, voltage) -> bool:
+        return abs(voltage) >= COMPLIANCE_FRACTION * self._voltage_limit()
 
     def _voltage_limit(self) -> float:
         """The highest voltage the instrument can report: the compliance,
@@ -85,7 +94,8 @@ class SpcProcedure(SpoProcedure):
         return limit
 
     def _log_sample(self, channel, elapsed, voltage, current, power):
-        at_limit = abs(voltage) >= COMPLIANCE_FRACTION * self._voltage_limit()
+        at_limit = (self._at_limit(voltage)
+                    or getattr(self, "_any_reading_at_limit", False))
         status = COMPLIANCE if at_limit else "OK"
         self.emit('results', {
             "Channel": channel,

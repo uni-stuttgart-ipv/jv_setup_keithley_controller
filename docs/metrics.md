@@ -104,6 +104,7 @@ Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo t
 - **Compliance samples are counted, never removed.** A sample within 1 % of
   the voltage limit (compliance, or a lower fixed measure range -- the 2400
   range selected for the typed value, e.g. 2 V for a typed 1 V) is the
-  instrument's ceiling. It keeps its row, marked `COMPLIANCE`, and is counted
+  instrument's ceiling; with Averages > 1, so is a sample where ANY reading
+  was (the mean would hide it). It keeps its row, marked `COMPLIANCE`, and is counted
   in `compliance_hits`; the metrics include it. (J-V is different: clamped
   sweep points are filtered out, because there they would corrupt Isc/FF.)

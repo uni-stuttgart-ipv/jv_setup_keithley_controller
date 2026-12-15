@@ -174,6 +174,19 @@ def test_averages_take_that_many_readings_per_sample(tmp_path, clock):
     assert keithley.log.count(("ask", ":READ?")) == 4
 
 
+def test_a_clipped_reading_inside_an_average_marks_the_sample(tmp_path, clock):
+    """Averages = 2: one reading at the 21 V compliance, one at 0.9 V. The
+    mean, 10.95 V, is under 0.99 x 21 V, but the sample is not a voltage the
+    cell had: it is marked COMPLIANCE. The next sample, both readings real,
+    is OK again."""
+    readings = ["-2.1E+01,-1.5E-03", "9.0E-01,-1.5E-03",
+                "9.0E-01,-1.5E-03", "8.9E-01,-1.5E-03"]
+    proc, _, events = make(tmp_path, readings, averages=2, hold_duration=2.0)
+    proc.startup()
+    proc.execute()
+    assert [r["Status"] for t, r in events if t == "results"] == ["COMPLIANCE", "OK"]
+
+
 def test_a_fixed_measure_range_is_the_real_ceiling(tmp_path, clock):
     """With a fixed 2 V measure range the instrument cannot report past
     2 V however high the compliance is, so 1.99 V is at the limit."""
