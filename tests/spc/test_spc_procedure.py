@@ -184,6 +184,25 @@ def test_a_fixed_measure_range_is_the_real_ceiling(tmp_path, clock):
     assert [r["Status"] for t, r in events if t == "results"] == ["COMPLIANCE"]
 
 
+def test_a_typed_range_is_rounded_up_to_the_instruments_range(tmp_path, clock):
+    """A fixed 1 V measure range is not a 2400 range: it measures on its
+    2 V range. 1.05 V is a real reading there, not the ceiling, and 1.99 V
+    is at the ceiling of the range actually in use."""
+    proc, _, events = make(tmp_path, ["1.05E+00,-1.5E-03", "1.99E+00,-1.5E-03"],
+                           hold_duration=2.0,
+                           measure_range_auto=False, measure_range=1.0)
+    proc.startup()
+    proc.execute()
+    assert [r["Status"] for t, r in events if t == "results"] == ["OK", "COMPLIANCE"]
+
+
+@pytest.mark.parametrize("typed, used", [(0.1, 0.2), (0.2, 0.2), (0.5, 2.0),
+                                         (2.0, 2.0), (5.0, 20.0), (20.0, 20.0)])
+def test_selected_voltage_range(typed, used):
+    from solarjv_analyzer.spc.spc_procedure import selected_voltage_range
+    assert selected_voltage_range(typed) == used
+
+
 def test_the_report_marks_itself_as_spc(tmp_path, clock):
     proc, _, _ = make(tmp_path, READINGS)
     proc.startup()

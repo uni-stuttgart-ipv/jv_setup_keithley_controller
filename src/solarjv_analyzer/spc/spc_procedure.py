@@ -16,6 +16,19 @@ from solarjv_analyzer.spo.spo_procedure import SpoProcedure
 # the cell's voltage -- the same 0.99 rule the J-V sweep uses for current.
 COMPLIANCE_FRACTION = 0.99
 
+# The 2400's voltage measure ranges. `:SENS:VOLT:RANG x` selects the lowest
+# one that holds x, so a typed 1 V measures on the 2 V range.
+VOLTAGE_RANGES = (0.2, 2.0, 20.0)
+
+
+def selected_voltage_range(requested: float) -> float:
+    """The range the 2400 actually uses for a requested fixed range."""
+    requested = abs(float(requested))
+    for full_scale in VOLTAGE_RANGES:
+        if requested <= full_scale * (1 + 1e-9):
+            return full_scale
+    return requested                 # above 20 V: the instrument refuses it
+
 
 class SpcProcedure(SpoProcedure):
     """Hold `hold_current` (signed, A) and log voltage, current and power.
@@ -64,10 +77,11 @@ class SpcProcedure(SpoProcedure):
 
     def _voltage_limit(self) -> float:
         """The highest voltage the instrument can report: the compliance,
-        or a fixed measure range below it."""
+        or a fixed measure range below it -- the range the 2400 selects for
+        the typed value, not the typed value itself."""
         limit = abs(float(self.compliance_voltage))
         if not self.measure_range_auto:
-            limit = min(limit, abs(float(self.measure_range)))
+            limit = min(limit, selected_voltage_range(self.measure_range))
         return limit
 
     def _log_sample(self, channel, elapsed, voltage, current, power):
