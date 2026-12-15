@@ -60,16 +60,17 @@ def isolate(tmp_path, monkeypatch):
 class _Worker:
     """A run's worker: abort() only sets a flag; wait() is the join."""
 
-    def __init__(self):
+    def __init__(self, stops=True):
         self.aborted = False
         self.joined = False
+        self.stops = stops          # False: still in a :READ? at the timeout
 
     def abort(self):
         self.aborted = True
 
     def wait(self, timeout_ms=None):
-        self.joined = True
-        return True
+        self.joined = self.stops
+        return self.stops
 
     def isRunning(self):
         return not self.joined
@@ -116,3 +117,28 @@ def test_logout_stops_a_quick_jv_on_every_setpoint_card(window, tab_name):
         assert worker.aborted
     finally:
         card._quick_jv_running, card._quick_jv_worker = False, None
+
+
+@pytest.mark.parametrize("where", ["spc", "quick_jv"])
+def test_logout_waits_out_a_run_that_has_not_stopped(window, monkeypatch, where):
+    """The join timed out (a Quick JV :READ? cannot be cut short): logging
+    out would close the Keithley under it, so logout is refused."""
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", staticmethod(
+        lambda parent, title, text, *a, **k: warnings.append(title)))
+    worker = _Worker(stops=False)
+    emitted = []
+    window.logged_out.connect(lambda: emitted.append(True))
+    runner, card = window.controller.spc, window.spc_param_tab.vmpp_card
+    if where == "spc":
+        runner.running, runner.worker = True, worker
+    else:
+        card._quick_jv_running, card._quick_jv_worker = True, worker
+    try:
+        window._confirm_logout()
+    finally:
+        runner.running, runner.worker = False, None
+        card._quick_jv_running, card._quick_jv_worker = False, None
+    assert worker.aborted
+    assert emitted == [], "logged out with the run still talking to the Keithley"
+    assert warnings == ["Still Stopping"]

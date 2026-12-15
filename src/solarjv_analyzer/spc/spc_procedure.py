@@ -27,7 +27,9 @@ def selected_voltage_range(requested: float) -> float:
     for full_scale in VOLTAGE_RANGES:
         if requested <= full_scale * (1 + 1e-9):
             return full_scale
-    return requested                 # above 20 V: the instrument refuses it
+    if requested <= 21.0 * (1 + 1e-9):
+        return VOLTAGE_RANGES[-1]    # the 2400 takes up to 21 V: 20 V range
+    return requested                 # above 21 V: the instrument refuses it
 
 
 class SpcProcedure(SpoProcedure):

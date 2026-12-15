@@ -65,7 +65,8 @@ def test_power_metrics_use_generated_power():
 
 
 def test_p_i_n_is_the_same_cell_mirrored():
-    """V -> -V, I -> -I (Q2). Drift is on |V|, so it is identical; the
+    """V -> -V, I -> -I (Q2). Drift is (V_f - V_i) / V_i, unchanged when
+    both voltages flip sign, so it is identical; the
     reported voltages keep their sign, like Vmpp."""
     nip = compute_spc_metrics(T, V, I_NIP)
     pin = compute_spc_metrics(T, -V, -I_NIP)

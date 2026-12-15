@@ -1650,8 +1650,9 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             # Abort only sets a flag. Logout disconnects the Keithley next,
             # so wait for the worker to leave its :READ? and switch the
             # output off first -- as closeEvent does, which runs too late.
-            if spc.worker is not None:
-                spc.worker.wait(15000)
+            if spc.worker is not None and not spc.worker.wait(15000):
+                self._refuse_logout_still_stopping("The SPC hold")
+                return
 
         # Guard running JV queue or Quick JV.
         #
@@ -1690,7 +1691,11 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 worker = getattr(card, '_quick_jv_worker', None)
                 if worker is not None:
                     worker.abort()
-                    worker.wait(10000)
+                    # A sweep is one blocking :READ? that abort cannot cut
+                    # short (AUDIT C3): it may outlast the wait.
+                    if not worker.wait(10000):
+                        self._refuse_logout_still_stopping("The Quick JV sweep")
+                        return
 
         reply = QtWidgets.QMessageBox.question(
             self,
@@ -1702,6 +1707,15 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         )
         if reply == QtWidgets.QMessageBox.Yes:
             self.logged_out.emit()
+
+    def _refuse_logout_still_stopping(self, what: str):
+        """A run asked to stop has not stopped yet: logging out now would
+        close the Keithley under it, so don't."""
+        logger.warning(f"Logout postponed: {what} is still stopping.")
+        QtWidgets.QMessageBox.warning(
+            self, "Still Stopping",
+            f"{what} has been aborted but is still finishing its current "
+            "reading.\n\nLog out again once it has stopped.")
 
     def _running_quick_jv_cards(self) -> list:
         """The setpoint cards (SPO, MPP, SPC) with a Quick JV running."""

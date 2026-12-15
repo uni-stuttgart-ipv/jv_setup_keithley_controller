@@ -210,7 +210,8 @@ def test_a_typed_range_is_rounded_up_to_the_instruments_range(tmp_path, clock):
 
 
 @pytest.mark.parametrize("typed, used", [(0.1, 0.2), (0.2, 0.2), (0.5, 2.0),
-                                         (2.0, 2.0), (5.0, 20.0), (20.0, 20.0)])
+                                         (2.0, 2.0), (5.0, 20.0), (20.0, 20.0),
+                                         (21.0, 20.0)])
 def test_selected_voltage_range(typed, used):
     from solarjv_analyzer.spc.spc_procedure import selected_voltage_range
     assert selected_voltage_range(typed) == used

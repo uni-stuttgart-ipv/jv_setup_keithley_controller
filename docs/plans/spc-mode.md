@@ -108,8 +108,8 @@ the same way).
 - Same block tags as SPO: `[[ EXPERIMENTAL PARAMETERS ]]`,
   `[[ ANALYSIS SUMMARY ]]`, `[[ NOTES ]]`, `[[ TIME SERIES DATA ]]`.
 - Time series: `Time (s), Voltage (V), Current (A), Power (mW), Status`.
-- Summary: initial, final and mean voltage; voltage drift % on |V| (a decline
-  is negative); SPO's power metrics from `P_gen = −(V·I)`.
+- Summary: initial, final and mean voltage; voltage drift % relative to the signed
+  initial voltage (a decline is negative, even through 0 V into reverse bias); SPO's power metrics from `P_gen = −(V·I)`.
 - A `Hold Current (A)` parameter marks the file as SPC. The SPO loader refuses
   files that have it, and **Open** routes them to the SPC view (the same class
   of bug as the MPP loader opening SPO reports, fixed 2026-12-08).
