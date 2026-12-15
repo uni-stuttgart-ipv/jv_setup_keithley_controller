@@ -53,8 +53,10 @@ def compute_spc_metrics(time_s, voltage_v, current_a, status=None) -> dict:
     """Summarise a constant-current hold.
 
     Voltages keep their sign (p-i-n holds in Q2, so its voltage is
-    negative); the drift is taken on |V| so a decline reads negative for
-    either architecture. Edges are the mean of the first / last 5 samples,
+    negative); the drift is relative to the signed initial voltage,
+    (V_f - V_i) / V_i, so a decline reads negative for either architecture
+    -- including a cell driven through 0 V into reverse bias, where a drift
+    on |V| would read as a large gain. Edges are the mean of the first / last 5 samples,
     as in SPO. Samples at the compliance limit are counted, never removed.
     """
     t = np.asarray(time_s, dtype=float)
@@ -81,7 +83,7 @@ def compute_spc_metrics(time_s, voltage_v, current_a, status=None) -> dict:
     initial_v = float(np.mean(v[:edge]))
     final_v = float(np.mean(v[-edge:]))
     if abs(initial_v) > 1e-6:                  # > 1 uV: a measurable baseline
-        drift = (abs(final_v) - abs(initial_v)) / abs(initial_v) * 100.0
+        drift = (final_v - initial_v) / initial_v * 100.0
     else:
         drift = float("nan")                   # undefined, not 0
         logger.warning("Initial voltage ~0; voltage drift is undefined (NaN).")

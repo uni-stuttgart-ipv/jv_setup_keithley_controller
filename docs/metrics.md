@@ -91,9 +91,12 @@ Then run `QT_QPA_PLATFORM=offscreen python3 -m pytest tests/analysis tests/spo t
   p-i-n positive) and `SpcProcedure` sends it to `:SOUR:CURR` as given. An
   `abs()` anywhere on that path holds a p-i-n cell (or an n-i-p one) at the
   wrong polarity, driving it instead of letting it generate.
-- **Voltages are signed; voltage drift is on |V|.** p-i-n holds at negative
-  voltage, so `(|V_final| − |V_initial|) / |V_initial|` makes a falling
-  voltage read negative for both architectures. Edge averages are the first /
+- **Voltages are signed; voltage drift is relative to the signed start.**
+  `(V_final − V_initial) / V_initial` reads a falling voltage as negative for
+  both architectures (p-i-n holds at negative voltage). **Never take it on
+  |V|:** a cell that cannot carry the current is driven through 0 V into
+  reverse bias, |V| grows, and a collapse read as a +2000 % gain. Signed, it
+  equals the power drift at constant current. Edge averages are the first /
   last 5 samples, as in SPO. A baseline under 1 µV gives `NaN`, never 0.
 - **Power metrics are SPO's**, from `compute_spo_metrics` on the same samples:
   the `P_gen = −(V·I)` convention and its signs carry over unchanged. With a

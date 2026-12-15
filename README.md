@@ -569,7 +569,7 @@ auto-stop, so lower the Compliance Voltage for a fragile cell.
 | Hold Current (A) | Mean of the measured current, **signed** |
 | Initial / Final Voltage (V) | Mean of the first / last 5 samples, **signed** (p‑i‑n holds at negative voltage) |
 | Mean / Std Voltage (V) | Over the whole hold |
-| Voltage Drift (%) | (\|V_final\| − \|V_initial\|) / \|V_initial\| × 100 on the edge averages. **Negative = the voltage fell**, for n‑i‑p and p‑i‑n alike. NaN if \|V_initial\| < 1 µV (e.g. a 0 V baseline) |
+| Voltage Drift (%) | (V_final − V_initial) / V_initial × 100 on the signed edge averages. **Negative = the voltage fell**, for n‑i‑p and p‑i‑n alike, and also when the cell is driven through 0 V into reverse bias (a collapse, never a gain). NaN if \|V_initial\| < 1 µV (e.g. a 0 V baseline) |
 | Power metrics | SPO's, from the same samples and the same `P_gen = −(V·I)` convention: Mean / Std / Max / Min / Initial / Final Power (mW), Power Drift (%), Total Energy (J). With the current constant, Power Drift equals Voltage Drift; at 0 A power is zero and Power Drift is NaN |
 | Compliance Hits | Samples marked `COMPLIANCE`, counted, not removed |
 | Sample Count | Number of valid (non-NaN) samples |

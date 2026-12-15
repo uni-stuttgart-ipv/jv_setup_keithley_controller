@@ -141,3 +141,30 @@ def test_every_metric_has_a_unit():
 def test_mismatched_lengths_are_refused():
     with pytest.raises(ValueError):
         compute_spc_metrics(T, V[:-1], I_NIP)
+
+
+@pytest.mark.parametrize("sign", [+1.0, -1.0], ids=["n-i-p", "p-i-n"])
+def test_a_cell_driven_into_reverse_bias_reads_as_a_collapse(sign):
+    """The cell stops carrying the held current and the Keithley drives it
+    through 0 V to the compliance limit, in reverse bias.
+
+    n-i-p (sign +1): V = +0.90 V for t = 0..9, then -21.0 V for t = 10..19,
+    I = -1 mA held. p-i-n (sign -1) is the mirror: V = -0.90 -> +21.0 V,
+    I = +1 mA. Edge means are 0.90 and -21.0 (times sign), so
+
+        voltage drift = (V_f - V_i) / V_i * 100 = (-21.9 / 0.9) * 100
+                      = -2433.333... %
+
+    negative: the cell collapsed. |V| grows here (0.9 -> 21), so a drift on
+    |V| reads +2233 % -- a dead cell reported as a large improvement.
+    P_gen = -(V*I) goes 0.9 mW -> -21 mW, so the power drift is the same
+    -2433.333 % (constant current: power drift equals voltage drift).
+    """
+    t = np.arange(20, dtype=float)
+    v = sign * np.where(t < 10, 0.90, -21.0)
+    i = np.full_like(t, -sign * 1.0e-3)
+    m = compute_spc_metrics(t, v, i)
+    expected = (-21.0 - 0.90) / 0.90 * 100.0
+    assert m["voltage_drift_percent"] == approx(expected, abs=5e-4)
+    assert m["voltage_drift_percent"] < 0, "a collapse must read negative"
+    assert m["power_drift_percent"] == approx(expected, abs=5e-4)
