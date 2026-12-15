@@ -150,14 +150,6 @@ def test_quitting_closes_a_hidden_mux():
     assert not held.ser.is_open
 
 
-def test_effective_channels_is_the_one_cell_when_bypassed():
-    mgr = InstrumentManager()
-    assert mgr.effective_channels([2, 4, 6]) == [2, 4, 6]
-    mgr.set_mux_bypass(True)
-    assert mgr.effective_channels([2, 4, 6]) == [1]
-    assert mgr.effective_channels([]) == [1]
-
-
 def test_mux_controller_open_all_sends_every_off_command(monkeypatch):
     mux = MuxController(port="COM99")
     sent = []
@@ -186,3 +178,51 @@ def test_release_and_connect_do_not_interleave(monkeypatch, no_port_probe):
     mgr._mux_lock.release()
     t.join(2)
     assert done.is_set()
+
+
+def test_a_mux_that_never_opened_reports_no_stuck_relay():
+    """A rig with no MUX plugged in: the startup connect failed, leaving a
+    controller whose port never opened. Ticking the bypass must not claim
+    that all six relays are stuck on."""
+    mgr = InstrumentManager()
+    never = MuxController(port="COM99")          # connect() never succeeded
+    sent = []
+    never._send_hex = sent.append
+    mgr.mux = never
+    mgr.set_mux_bypass(True)
+    assert mgr.release_mux_for_bypass() == []
+    assert sent == [], "relay commands were sent to a port that never opened"
+    assert mgr._mux is None
+
+
+def test_a_mid_tick_failure_reaches_the_window_release(monkeypatch, no_port_probe):
+    """The monitor released the MUX itself and a relay stayed on: the
+    window's own release call (which then finds no MUX) still reports it."""
+    mgr = InstrumentManager()
+    fresh = _RelayMux(fail_on={5})
+
+    def _build(port):
+        mgr.set_mux_bypass(True)
+        return fresh
+
+    monkeypatch.setattr(
+        "solarjv_analyzer.instruments.instrument_manager.MuxController", _build)
+    mgr.connect_mux()                       # the monitor thread's connect
+    assert mgr.release_mux_for_bypass() == [5]
+    assert mgr.release_mux_for_bypass() == [], "reported twice"
+
+
+def test_a_run_waits_for_relays_still_being_switched_off(no_port_probe):
+    """connect_mux() is what every run calls first. While a release holds
+    the lock it waits, so a run never sources through a closing relay."""
+    mgr = InstrumentManager()
+    mgr.set_mux_bypass(True)
+    mgr._mux_lock.acquire()                 # a release in progress
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (mgr.connect_mux(), done.set()))
+    t.start()
+    assert not done.wait(0.2), "the run went ahead during the release"
+    mgr._mux_lock.release()
+    t.join(2)
+    assert done.is_set()
+    assert mgr.mux is None

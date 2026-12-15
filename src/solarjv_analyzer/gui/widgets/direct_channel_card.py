@@ -1,22 +1,23 @@
 """
 What stands in for a "Channel Selection" card while the MUX is bypassed.
 
-With "Bypass MUX" ticked the cell is wired straight to the Keithley, so there
+With "Bypass MUX" on, the cell is wired straight to the Keithley, so there
 are no channels to pick. Every channel card in the window (J-V, Combined,
 SPO, MPP, SPC) is hidden and this card is shown in its place, saying what
 will be measured and how to get the channels back.
 
 The swap is by visibility only: the channel card keeps its state, so
-unticking the bypass brings back exactly what was selected before.
+switching the bypass off brings back exactly what was selected before.
 """
 
 from PyQt5 import QtWidgets
 
-#: The title every channel card shares. `CombinedTab` finds its card by it.
+#: The title every channel card shares. The window finds every channel card
+#: by it (and `CombinedTab` its own, with the same literal).
 CHANNEL_CARD_TITLE = "Channel Selection"
 
 _TEXT = ("Bypass MUX is on: the cell wired straight to the Keithley is "
-         "measured, and its reports say Direct. Untick Bypass MUX in the "
+         "measured, and its reports say Direct. Switch Bypass MUX off in the "
          "Instrument tab to choose MUX channels again.")
 
 
@@ -50,5 +51,4 @@ def place_beside(card: QtWidgets.QWidget) -> DirectChannelCard:
         layout.insertWidget(layout.indexOf(card) + 1, direct)
     else:
         raise TypeError(f"no way to place a card in {type(layout).__name__}")
-    direct.hide()
     return direct

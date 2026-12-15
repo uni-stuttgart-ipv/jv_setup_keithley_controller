@@ -43,6 +43,23 @@ because the attribute is still set. Readiness is `is_keithley_alive()` /
 reference. `get_keithley()` closes the adapter if init fails, so a retry
 doesn't hit a busy COM port.
 
+**Bypass MUX (a cell wired straight to the Keithley).** The Instrument tab's
+"Bypass MUX" switch calls `InstrumentManager.set_mux_bypass()`. From then on
+`manager.mux` reads `None` (a MUX still held is hidden, not handed out),
+`connect_mux()` opens nothing (it only waits, on a lock, for a release still in
+progress, so a run never starts through a relay that is still closing), and `JVProcedure.check_parameters()` lets
+`mux=None` through, but only while bypassed. `release_mux_for_bypass()` switches
+all six relays off and closes the port on `_MuxReleaseThread`, because each
+relay command waits 0.5 s. A controller whose `connect()` never succeeded
+(`ser` is None) is closed without relay commands, so a rig with no MUX gets no
+false "relay stuck" warning. A J-V run measures one cell (`DIRECT_CHANNEL`, 1
+internally). Reports name it `Direct`: `_direct` in file names, `Direct` or
+`Direct_Forward` in the Channel field, `Direct` as the data header, and a
+`MUX: bypassed (direct)` line in `[[ EXPERIMENTAL PARAMETERS ]]`.
+`parse_channel_label` reads it back. The flag is never saved: each new
+main window (each login) turns it off, and it is refused while anything is
+queued or running.
+
 **The store sidecar is additive by construction** (`store/`): every finished
 report is published to `S:\Data\JV\<windows user>\<yyyy-mm-dd>\<mode>\`, and
 none of the producers know about it. `store.attach(window)` calls

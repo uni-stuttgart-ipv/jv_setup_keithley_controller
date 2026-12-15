@@ -97,6 +97,9 @@ class InstrumentManager:
         # Held while the MUX is being connected or released, so a connect and
         # a bypass release on different threads cannot interleave.
         self._mux_lock = threading.RLock()
+        # Relays a release on another thread could not switch off, kept until
+        # the window's own release call collects them (see connect_mux()).
+        self._release_failures = []
         self.keithley = None
 
     # ------------------------------------------------------------------
@@ -127,6 +130,8 @@ class InstrumentManager:
         on a worker thread afterwards to switch the relays off and close the
         port. Turning it off lets the next run connect the MUX as usual.
         """
+        if on and not self._mux_bypassed:
+            self._release_failures = []
         self._mux_bypassed = bool(on)
 
     def release_mux_for_bypass(self) -> list:
@@ -134,14 +139,21 @@ class InstrumentManager:
 
         Returns the channels whose relay could not be switched off (empty when
         all went off, or when there was no MUX). Does nothing if the bypass was
-        turned off again before this ran.
+        turned off again before this ran. If another thread already released
+        the MUX (see ``connect_mux()``), returns what that release could not
+        switch off, so the operator still hears about it.
         """
         with self._mux_lock:
             mux = self._mux
             if not self._mux_bypassed or mux is None:
-                return []
+                failed, self._release_failures = self._release_failures, []
+                return failed
             failed = []
-            if self._port_open(mux):
+            # A MuxController whose connect() failed has `ser` None: no port
+            # was ever opened, so no relay can be on and there is nothing to
+            # send. Trying would report all six relays as stuck.
+            never_opened = hasattr(mux, "ser") and mux.ser is None
+            if not never_opened and self._port_open(mux):
                 failed = mux.open_all()
             try:
                 mux.close()
@@ -150,15 +162,6 @@ class InstrumentManager:
             self._mux = None
             log.info("MUX released for bypass (relays off, port closed).")
             return failed
-
-    def effective_channels(self, channels) -> list:
-        """The channels a run should measure: just the one cell when bypassed.
-
-        Without this a J-V queue with six channels ticked would sweep the same
-        directly wired cell six times and write six reports.
-        """
-        from ..utils.channel_label import DIRECT_CHANNEL
-        return [DIRECT_CHANNEL] if self._mux_bypassed else list(channels)
 
     # ------------------------------------------------------------------
     # Liveness
@@ -240,17 +243,25 @@ class InstrumentManager:
         Args:
             simulation: Ignored (kept for compatibility). Always uses real hardware.
 
-        Does nothing while the MUX is bypassed.
+        Does nothing while the MUX is bypassed - except wait for a release
+        still switching relays off (at most ~3 s), so a run started straight
+        after the bypass never sources the Keithley through a relay that is
+        still closed. Only a wait on a lock, never serial I/O on this thread.
         """
         if self._mux_bypassed:
-            return
+            with self._mux_lock:
+                return
         with self._mux_lock:
             self._connect_mux_locked()
             if self._mux_bypassed:
                 # Ticked while the port was being opened (the monitor and the
                 # startup preconnect connect off the GUI thread). Relays can
-                # latch on from an earlier session, so release it in full.
-                self.release_mux_for_bypass()
+                # latch on from an earlier session, so release it in full,
+                # and keep any relay that stayed on for the window to report.
+                failed = self.release_mux_for_bypass()
+                if failed:
+                    log.error(f"MUX relays {failed} could not be switched off.")
+                    self._release_failures = failed
 
     def _connect_mux_locked(self):
         self._drop_stale_mux()

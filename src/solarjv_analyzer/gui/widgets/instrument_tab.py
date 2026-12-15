@@ -11,6 +11,7 @@ Provides controls for Keithley 2400 instrument settings including:
 
 from PyQt5 import QtCore, QtWidgets
 from solarjv_analyzer.instruments.port_resolver import active_keithley_resource
+from .toggle_switch import ToggleSwitch
 
 
 class InstrumentTab(QtWidgets.QWidget):
@@ -26,9 +27,10 @@ class InstrumentTab(QtWidgets.QWidget):
     #: running, and swapping the address mid-measurement must not happen.
     address_edited = QtCore.pyqtSignal(str)
 
-    #: Emitted when the operator ticks or unticks "Bypass MUX". As with the
-    #: address, the window decides: it refuses the change during a run and
-    #: keeps the two Instrument tabs (Combined, Advanced) in step.
+    #: Emitted when the operator switches "Bypass MUX" on or off. As with
+    #: the address, the window decides: it asks for confirmation, refuses the
+    #: change during a run, and keeps the two Instrument tabs (Combined,
+    #: Advanced) in step.
     bypass_mux_toggled = QtCore.pyqtSignal(bool)
 
     def __init__(self, parent=None):
@@ -95,7 +97,7 @@ class InstrumentTab(QtWidgets.QWidget):
         # Bypass MUX: for a cell (e.g. a tandem) clipped straight onto the
         # Keithley. Never saved - it resets on logout and on restart, so a
         # bypass left on cannot affect the next multi-pixel run.
-        self.bypass_mux = QtWidgets.QCheckBox("Bypass MUX")
+        self.bypass_mux = ToggleSwitch()
         self.bypass_mux.setToolTip(
             "Measure a cell wired straight to the Keithley, with no MUX.\n"
             "Every MUX relay is switched off and the MUX is released; runs\n"
@@ -105,7 +107,7 @@ class InstrumentTab(QtWidgets.QWidget):
             "Applies to this session only - logout or restart clears it."
         )
         self.bypass_mux.toggled.connect(self.bypass_mux_toggled)
-        layout.addRow("", self.bypass_mux)
+        layout.addRow("Bypass MUX:", self.bypass_mux)
 
     # -------------------------------------------------------------------------
     # Address override
@@ -130,6 +132,7 @@ class InstrumentTab(QtWidgets.QWidget):
         blocked = self.bypass_mux.blockSignals(True)
         self.bypass_mux.setChecked(bool(on))
         self.bypass_mux.blockSignals(blocked)
+        self.bypass_mux.sync_visual_state()   # no toggled signal, no slide
 
     # -------------------------------------------------------------------------
     # NPLC Management

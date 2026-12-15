@@ -1,9 +1,10 @@
 """The "Bypass MUX" checkbox in the Instrument tab (GitHub issue 21).
 
 A cell (e.g. a tandem) wired straight to the Keithley is measured with no
-MUX. The box lives on both Instrument tabs (Combined, and Advanced, which
-every Advanced mode shares), and the two always agree. Ticking it hides the
-MUX, switches its relays off off the GUI thread, swaps every channel card
+MUX. The switch lives on both Instrument tabs (Combined, and Advanced, which
+every Advanced mode shares), and the two always agree. Switching it on asks
+for confirmation; meanwhile it hides the MUX and switches its relays off off
+the GUI thread. Confirmed, it swaps every channel card
 for a "Direct" card and greys the MUX light. It is refused during a run and
 never saved: every new window - every login - starts with it off.
 """
@@ -58,15 +59,30 @@ def isolate(tmp_path, monkeypatch):
     pr.reset_for_tests()
 
 
+class _Messages(list):
+    """Dialogs shown, as (kind, title, text). `answer` replies to questions."""
+    answer = QtWidgets.QMessageBox.Yes
+
+
 @pytest.fixture
 def messages(monkeypatch):
-    shown = []
+    shown = _Messages()
     for kind in ("information", "warning"):
         monkeypatch.setattr(
             QtWidgets.QMessageBox, kind,
             staticmethod(lambda parent, title, text, *a, k=kind, **kw:
                          shown.append((k, title, text))))
+
+    def _question(parent, title, text, *a, **kw):
+        shown.append(("question", title, text))
+        return shown.answer
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(_question))
     return shown
+
+
+def _warnings(messages):
+    return [m for m in messages if m[0] != "question"]
 
 
 class _Serial:
@@ -115,9 +131,10 @@ def _tick(window, tab, on=True):
     QtWidgets.QApplication.processEvents()
 
 
-def test_both_instrument_tabs_have_the_box_and_stay_in_step(window, messages):
+def test_both_instrument_tabs_have_the_switch_and_stay_in_step(window, messages):
+    from solarjv_analyzer.gui.widgets.toggle_switch import ToggleSwitch
     for tab in (window.instr_tab, window.combined_instr_tab):
-        assert tab.bypass_mux.text() == "Bypass MUX"
+        assert isinstance(tab.bypass_mux, ToggleSwitch)
         assert not tab.bypass_mux.isChecked()
     _tick(window, window.combined_instr_tab)
     assert window.instr_tab.bypass_mux.isChecked()
@@ -125,7 +142,37 @@ def test_both_instrument_tabs_have_the_box_and_stay_in_step(window, messages):
     _tick(window, window.instr_tab, False)
     assert not window.combined_instr_tab.bypass_mux.isChecked()
     assert not window.instrument_manager.mux_bypassed
-    assert messages == []
+    assert [m[0] for m in messages] == ["question"], "only switching on asks"
+    assert "disconnect the MUX board" in messages[0][2]
+
+
+def test_cancel_puts_everything_back(window, messages):
+    messages.answer = QtWidgets.QMessageBox.Cancel
+    _tick(window, window.instr_tab)
+    assert not window.instrument_manager.mux_bypassed
+    for tab in (window.instr_tab, window.combined_instr_tab):
+        assert not tab.bypass_mux.isChecked()
+    for card, direct in window._direct_channel_cards:
+        assert not card.isHidden() and direct.isHidden()
+    assert window.mux_light.toolTip() != "MUX: Bypassed"
+
+
+def test_the_relays_switch_off_while_the_question_is_open(window, messages,
+                                                         monkeypatch):
+    """The confirmation is the operator's reading time; the ~3 s release
+    has already started under it."""
+    mux = _Mux()
+    window.instrument_manager.mux = mux
+    seen = {}
+
+    def _question(parent, title, text, *a, **kw):
+        window._mux_release_thread.wait(5000)
+        seen["off_during_question"] = list(mux.off)
+        return QtWidgets.QMessageBox.Yes
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(_question))
+    _tick(window, window.instr_tab)
+    assert seen["off_during_question"] == [1, 2, 3, 4, 5, 6]
 
 
 def test_ticking_switches_the_relays_off_and_releases_the_mux(window, messages):
@@ -135,7 +182,17 @@ def test_ticking_switches_the_relays_off_and_releases_the_mux(window, messages):
     assert mux.off == [1, 2, 3, 4, 5, 6]
     assert not mux.ser.is_open
     assert window.instrument_manager.mux is None
-    assert messages == []
+    assert _warnings(messages) == []
+
+
+def test_no_false_alarm_on_a_rig_with_no_mux(window, messages):
+    """The startup connect failed (no MUX plugged in), leaving a controller
+    whose port never opened. Switching the bypass on must not warn that six
+    relays are stuck."""
+    from solarjv_analyzer.instruments.mux_controller import MuxController
+    window.instrument_manager.mux = MuxController(port="COM99")
+    _tick(window, window.instr_tab)
+    assert _warnings(messages) == []
 
 
 def test_a_relay_that_stays_on_is_reported(window, messages):
@@ -143,8 +200,10 @@ def test_a_relay_that_stays_on_is_reported(window, messages):
     mux.open_all = lambda channels=range(1, 7): [4]
     window.instrument_manager.mux = mux
     _tick(window, window.instr_tab)
-    assert [m[1] for m in messages] == ["MUX relays"]
-    assert "4" in messages[0][2]
+    warnings = _warnings(messages)
+    assert [m[1] for m in warnings] == ["MUX relays"]
+    assert "4" in warnings[0][2]
+    assert messages[0][0] == "question", "the warning waits for the question"
 
 
 def test_every_channel_card_gives_way_to_a_direct_card(window, messages):
@@ -181,7 +240,7 @@ def test_refused_while_a_measurement_is_queued_or_running(
     assert not window.instrument_manager.mux_bypassed
     assert not window.instr_tab.bypass_mux.isChecked()
     assert not window.combined_instr_tab.bypass_mux.isChecked()
-    assert len(messages) == 1
+    assert [m[0] for m in messages] == ["information"]
 
 
 def test_a_new_window_starts_with_the_bypass_off(app, messages):

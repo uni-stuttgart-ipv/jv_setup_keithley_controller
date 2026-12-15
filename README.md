@@ -90,6 +90,7 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **SPO Metrics** | Mean power, standard deviation, drift percentage, energy yield (trapezoidal integration), peak/trough power |
 | **MPP Tracking** | Perturb-and-observe tracker with bounded excursion; reports drift, probe count, direction flips and clamp hits |
 | **Combined JV + MPP** | One button: sweep every selected channel, rank them, then track the best one from its own measured Vmpp — no hand-typed start voltage |
+| **Bypass MUX** | For a cell (e.g. a tandem) wired straight to the Keithley: the Instrument tab's switch (with a confirmation) turns every MUX relay off, releases the MUX, and every mode measures that one cell. Reports say `Direct` instead of a channel number. For this session only |
 
 ### Data Management & UI
 

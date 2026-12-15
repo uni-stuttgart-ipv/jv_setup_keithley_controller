@@ -70,6 +70,24 @@ Layout spacing uses the `SPACING_XS/SM/MD/LG` tokens, not hardcoded pixels.
   variable font). Windows lists each weight under a legacy family name;
   `fonts.weighted_family()` asks for that name, or the weight would be faked.
 
+## Bypass MUX — one switch, two tabs, every channel card
+
+"Bypass MUX" is a `ToggleSwitch` on both Instrument tabs (Combined, and the
+Advanced one every mode shares). `_on_bypass_mux_toggled` checks
+`_bypass_change_refused()` first, then applies the change and mirrors it to
+the other tab with `set_bypass_mux()` (signals blocked, then
+`sync_visual_state()`), as the address override does. Switching it on starts
+the relay release and then asks for confirmation; the question is the
+operator's reading time while the ~3 s release runs. Cancel puts everything
+back. A relay warning that arrives while the question is open waits for it to
+close, so two dialogs never stack. While it is on:
+
+- every "Channel Selection" card is hidden and a `DirectChannelCard` is
+  shown beside it (`gui/widgets/direct_channel_card.py`). The window finds the
+  cards by that title, so a new channel card needs that title to be covered;
+- the MUX light is `OUTLINE_VARIANT` grey with the tooltip "MUX: Bypassed",
+  neither green (connected) nor red (error).
+
 ## Shared-widget rule
 
 The bottom section (Experiment Queue browser + Channel Analysis panel) and

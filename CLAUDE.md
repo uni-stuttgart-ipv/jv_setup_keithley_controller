@@ -84,6 +84,12 @@ zero crossing — never extrapolate one.
 **Calibration is Keithley-only** (reference cell wired straight to the
 SourceMeter, `mux=None`). Don't re-add MUX gating to its readiness check.
 
+**Bypass MUX lives on `InstrumentManager`.** While it is on, `manager.mux`
+reads `None` and `connect_mux()` opens nothing, so run paths need no check of
+their own — keep reading `manager.mux`, never cache a MUX across runs. Reports
+say `Direct` (`utils/channel_label.py`); any code that reads a Channel field
+back must go through `parse_channel_label`, not `int()`.
+
 **Colors live in `gui/theme/tokens.py`** — never inline, never in the
 `gui/style.py` shim. Interactive controls are teal; green is status-only
 (connected, PASS); red is error/abort/logout.

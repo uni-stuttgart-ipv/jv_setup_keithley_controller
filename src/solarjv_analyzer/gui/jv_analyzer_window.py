@@ -1333,7 +1333,7 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
     # -------------------------------------------------------------------------
 
     def _install_bypass_mux(self):
-        """Start unticked, and put a "Direct" card beside every channel card.
+        """Start switched off, and put a "Direct" card beside every channel card.
 
         Every channel card in the window - J-V, Combined, SPO, MPP, SPC -
         shares the title "Channel Selection", so one sweep finds them all.
@@ -1342,9 +1342,9 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             CHANNEL_CARD_TITLE, place_beside,
         )
         self._mux_release_thread = None
-        reset = getattr(self.instrument_manager, "set_mux_bypass", None)
-        if reset is not None:
-            reset(False)
+        self._confirming_bypass = False
+        self._pending_mux_release = None
+        self.instrument_manager.set_mux_bypass(False)
         self._direct_channel_cards = [
             (card, place_beside(card))
             for card in self.findChildren(QtWidgets.QGroupBox)
@@ -1374,11 +1374,22 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                     "Let it finish, or abort it, before changing Bypass MUX.")
         return None
 
-    def _on_bypass_mux_toggled(self, on: bool):
-        """Apply a tick or untick of Bypass MUX from either Instrument tab.
+    _BYPASS_CONFIRM_TEXT = (
+        "Measure a cell wired straight to the Keithley, with no MUX?\n\n"
+        "Every MUX relay is being switched off now. Runs in every mode will "
+        "measure that one cell, and its reports will say Direct instead of a "
+        "channel number.\n\n"
+        "Before measuring, disconnect the MUX board from the Keithley outputs, "
+        "or a pixel can end up in parallel with the cell.\n\n"
+        "This lasts until you switch it off, log out or restart.")
 
-        Checked BEFORE anything changes: refused, both boxes go back to the
-        state in force and nothing else happens.
+    def _on_bypass_mux_toggled(self, on: bool):
+        """Apply Bypass MUX being switched on or off from either Instrument tab.
+
+        Checked BEFORE anything changes: refused, both switches go back to the
+        state in force and nothing else happens. Switching it on asks for
+        confirmation, and the relays are already being switched off while the
+        operator reads it (six relays take about 3 s); Cancel puts it back.
         """
         manager = self.instrument_manager
         refused = self._bypass_change_refused()
@@ -1389,18 +1400,48 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
 
         manager.set_mux_bypass(on)
         self._sync_bypass_tabs(on)
-        self._show_direct_channel_cards(on)
-        logger.info("Bypass MUX %s.", "ON - measuring the cell wired to the "
-                    "Keithley (Direct)" if on else "off - MUX channels in use")
         if on:
             thread = _MuxReleaseThread(manager, parent=self)
             thread.released.connect(self._on_mux_released)
             self._mux_release_thread = thread
             thread.start()
+            self._confirming_bypass = True
+            try:
+                answer = QtWidgets.QMessageBox.question(
+                    self, "Bypass MUX", self._BYPASS_CONFIRM_TEXT,
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+                    QtWidgets.QMessageBox.Cancel)
+            finally:
+                self._confirming_bypass = False
+            if answer != QtWidgets.QMessageBox.Yes:
+                # The MUX may already be released; the next run reconnects it.
+                manager.set_mux_bypass(False)
+                self._sync_bypass_tabs(False)
+                logger.info("Bypass MUX cancelled - MUX channels in use.")
+                self._report_mux_release()
+                self.update_instrument_lights()
+                return
+
+        self._show_direct_channel_cards(on)
+        logger.info("Bypass MUX %s.", "ON - measuring the cell wired to the "
+                    "Keithley (Direct)" if on else "off - MUX channels in use")
+        self._report_mux_release()
         self.update_instrument_lights()
 
     def _on_mux_released(self, failed: list, error: str):
+        """Keep the release's outcome; report it unless a question is open."""
+        self._pending_mux_release = (list(failed), error)
+        if not getattr(self, "_confirming_bypass", False):
+            self._report_mux_release()
+        self.update_instrument_lights()
+
+    def _report_mux_release(self):
         """Tell the operator if any relay may still be closed."""
+        pending = getattr(self, "_pending_mux_release", None)
+        self._pending_mux_release = None
+        if not pending:
+            return
+        failed, error = pending
         if error or failed:
             what = (f"MUX channel(s) {', '.join(map(str, failed))} could not be "
                     "switched off" if failed else
@@ -1410,7 +1451,6 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
                 f"{what}.\n\nA pixel may still be connected to the Keithley. "
                 "Disconnect the MUX board from the Keithley before measuring "
                 "the directly wired cell.")
-        self.update_instrument_lights()
 
     def _sync_bypass_tabs(self, on: bool):
         """Keep both Instrument tabs showing the bypass actually in force."""
