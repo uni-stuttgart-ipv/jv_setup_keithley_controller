@@ -234,3 +234,66 @@ def test_logout_from_a_paused_queue_does_not_abort(window, monkeypatch):
     finally:
         c.is_busy = False
     assert calls == [] and emitted == [True]
+
+
+def _questions(monkeypatch, answer):
+    asked = []
+
+    def _question(parent, title, text, *a, **k):
+        asked.append((title, text))
+        return answer
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(_question))
+    return asked
+
+
+@pytest.mark.parametrize("mode", ["spo", "mpp", "spc", "quick_jv"])
+def test_no_to_logout_leaves_the_run_running(window, monkeypatch, mode):
+    """One question, asked before anything is touched: No costs nothing.
+    (It used to abort first and ask "Are you sure?" last.)"""
+    asked = _questions(monkeypatch, QtWidgets.QMessageBox.No)
+    c, worker = window.controller, _Worker()
+    card = window.spc_param_tab.vmpp_card
+    if mode == "spc":
+        c.spc.running, c.spc.worker = True, worker
+    elif mode == "quick_jv":
+        card._quick_jv_running, card._quick_jv_worker = True, worker
+    else:
+        setattr(c, f"{mode}_running", True)
+        setattr(c, f"_{mode}_worker", worker)
+    emitted = []
+    window.logged_out.connect(lambda: emitted.append(True))
+    try:
+        window._confirm_logout()
+    finally:
+        c.spc.running, c.spc.worker = False, None
+        card._quick_jv_running, card._quick_jv_worker = False, None
+        for m in ("spo", "mpp"):
+            setattr(c, f"{m}_running", False)
+            setattr(c, f"_{m}_worker", None)
+    assert len(asked) == 1, asked
+    assert asked[0][0] == "Measurement In Progress"
+    assert not worker.aborted, "the run was aborted though logout was declined"
+    assert emitted == []
+
+
+def test_yes_asks_once_and_names_what_is_running(window, monkeypatch):
+    asked = _questions(monkeypatch, QtWidgets.QMessageBox.Yes)
+    c, worker = window.controller, _Worker()
+    c.spo_running, c._spo_worker = True, worker
+    try:
+        window._confirm_logout()
+    finally:
+        c.spo_running, c._spo_worker = False, None
+    assert len(asked) == 1
+    assert "SPO hold" in asked[0][1]
+    assert worker.aborted and worker.joined
+
+
+def test_idle_logout_asks_the_plain_question(window, monkeypatch):
+    asked = _questions(monkeypatch, QtWidgets.QMessageBox.Yes)
+    emitted = []
+    window.logged_out.connect(lambda: emitted.append(True))
+    window._confirm_logout()
+    assert [t for t, _ in asked] == ["Confirm Logout"]
+    assert emitted == [True]

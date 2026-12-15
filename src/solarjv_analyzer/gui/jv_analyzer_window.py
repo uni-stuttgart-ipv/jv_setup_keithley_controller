@@ -1623,114 +1623,90 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
     # -------------------------------------------------------------------------
 
     def _confirm_logout(self):
-        """Ask the user to confirm logout, then emit logged_out if accepted."""
-        # Every run below is aborted AND joined before `logged_out`: logout
-        # disconnects the Keithley at once, and closeEvent (which also joins)
-        # runs only after that. Abort alone just sets a flag.
-        if getattr(self.controller, 'spo_running', False):
-            if not self._confirm_abort_spo(
-                "An SPO measurement is currently running.\n\n"
-                "Logging out will abort it and save the partial data. Continue?"
-            ):
-                return
-            if not self._wait_for_run(
-                    getattr(self.controller, '_spo_worker', None), 15.0):
-                self._refuse_logout_still_stopping("The SPO hold")
-                return
+        """Ask once whether to log out; only then abort, join, and emit.
 
-        if getattr(self.controller, 'mpp_running', False):
-            if not self._confirm_abort_mpp(
-                "An MPP measurement is currently running.\n\n"
-                "Logging out will abort it and save the partial data. Continue?"
-            ):
-                return
-            if not self._wait_for_run(
-                    getattr(self.controller, '_mpp_worker', None), 15.0):
-                self._refuse_logout_still_stopping("The MPP run")
-                return
-
-        spc = getattr(self.controller, 'spc', None)
-        if spc is not None and spc.running:
-            if not self._ask_yes_no(
-                "SPC Running",
-                "An SPC measurement is currently running.\n\n"
-                "Logging out will abort it and save the partial data. Continue?"
-            ):
-                return
-            spc.abort()
-            # Abort only sets a flag. Logout disconnects the Keithley next,
-            # so wait for the worker to leave its :READ? and switch the
-            # output off first -- as closeEvent does, which runs too late.
-            if spc.worker is not None and not spc.worker.wait(15000):
-                self._refuse_logout_still_stopping("The SPC hold")
-                return
-
-        # Guard running JV queue or Quick JV.
-        #
-        # `is_busy` is True during an MPP phase as well, and the branch below
-        # answers it with `manager.abort()` — which RAISES when no sweep is
-        # running. During the tracking phase the queue is long since drained,
-        # so logging out hit an unhandled exception in a Qt slot and the
-        # logout simply did not happen.
-        jv_busy = (
-            getattr(self.controller, 'is_busy', False)
-            and not getattr(self.controller, 'spo_running', False)
-            and not getattr(self.controller, 'mpp_running', False)
-            and not getattr(self.controller, 'spc_running', False)
-        )
-        # Every setpoint card can run a Quick JV (SPO, MPP and SPC), not
-        # only SPO's: one missed here was disconnected mid-sweep.
+        One question, before anything is touched: answering No leaves every
+        run as it was. (It used to abort first and ask "Are you sure?" last,
+        so No still cost the run.) On Yes every run is aborted AND joined
+        before `logged_out`: logout disconnects the Keithley at once, and
+        closeEvent (which also joins) runs only after that. Abort alone just
+        sets a flag.
+        """
+        c = self.controller
+        spc = getattr(c, 'spc', None)
+        spo_on = getattr(c, 'spo_running', False)
+        mpp_on = getattr(c, 'mpp_running', False)
+        spc_on = spc is not None and spc.running
+        # Every setpoint card can run a Quick JV (SPO, MPP and SPC). A Quick
+        # JV also sets `is_busy`, so the J-V queue is told apart by it.
         quick_jv_cards = self._running_quick_jv_cards()
-        quick_jv_running = bool(quick_jv_cards)
-        if jv_busy or quick_jv_running:
-            reply = QtWidgets.QMessageBox.question(
-                self,
-                "Measurement In Progress",
-                "A measurement is currently running.\n\n"
-                "Logging out will abort it and may result in partial or "
-                "corrupted data. Continue?",
-                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                QtWidgets.QMessageBox.No,
-            )
-            if reply != QtWidgets.QMessageBox.Yes:
-                return
-            # Abort the running measurement before logout
-            if jv_busy:
-                # A paused queue has no sweep running, and Manager.abort()
-                # raises then; a sweep already told to stop (an earlier
-                # "Still Stopping") must not be aborted twice.
-                sweep = getattr(self.controller.manager, '_worker', None)
-                if sweep is not None and not sweep.should_stop():
-                    try:
-                        self.controller.manager.abort()
-                    except Exception as exc:          # noqa: BLE001
-                        logger.warning(f"J-V abort at logout failed: {exc}")
-                # The sweep is one blocking :READ? that abort cannot cut
-                # short (AUDIT C3), so it may take a while to end.
-                if not self._wait_for_run(sweep, 30.0):
-                    self._refuse_logout_still_stopping("The J-V sweep")
-                    return
-            # Join each sweep too: logout disconnects the Keithley next.
-            for card in quick_jv_cards:
-                worker = getattr(card, '_quick_jv_worker', None)
-                if worker is not None:
-                    worker.abort()
-                    # A sweep is one blocking :READ? that abort cannot cut
-                    # short (AUDIT C3): it may outlast the wait.
-                    if not worker.wait(10000):
-                        self._refuse_logout_still_stopping("The Quick JV sweep")
-                        return
+        # `is_busy` is True during an MPP phase as well; that is MPP's run.
+        jv_on = (getattr(c, 'is_busy', False) and not quick_jv_cards
+                 and not (spo_on or mpp_on or spc_on))
 
-        reply = QtWidgets.QMessageBox.question(
-            self,
-            "Confirm Logout",
-            "Are you sure you want to log out?\n\n"
-            "This will disconnect instruments and return to the login screen.",
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-            QtWidgets.QMessageBox.No
-        )
-        if reply == QtWidgets.QMessageBox.Yes:
-            self.logged_out.emit()
+        running = [name for on, name in (
+            (spo_on, "An SPO hold"), (mpp_on, "An MPP run"),
+            (spc_on, "An SPC hold"), (jv_on, "A J-V measurement"),
+            (bool(quick_jv_cards), "A Quick JV sweep")) if on]
+        if running:
+            question = (
+                f"{' and '.join(running)} {'is' if len(running) == 1 else 'are'} "
+                "running.\n\nLogging out will abort it, as the Abort button "
+                "does, and disconnect the instruments.\n\nLog out?")
+            title = "Measurement In Progress"
+        else:
+            question = ("Are you sure you want to log out?\n\n"
+                        "This will disconnect instruments and return to the "
+                        "login screen.")
+            title = "Confirm Logout"
+        if not self._ask_yes_no(title, question):
+            return
+
+        # Abort everything first, so the runs stop in parallel ...
+        if spo_on:
+            c.abort_spo()
+        if mpp_on:
+            # A combined run's tracker goes through abort_combined, which
+            # also lets its finish handler write the report.
+            if getattr(c, '_combined_mode', False):
+                c.abort_combined()
+            else:
+                c.abort_mpp()
+        if spc_on:
+            spc.abort()
+        sweep = None
+        if jv_on:
+            # A paused queue has no sweep running, and Manager.abort()
+            # raises then; a sweep already told to stop (an earlier
+            # "Still Stopping") must not be aborted twice.
+            sweep = getattr(c.manager, '_worker', None)
+            if sweep is not None and not sweep.should_stop():
+                try:
+                    c.manager.abort()
+                except Exception as exc:              # noqa: BLE001
+                    logger.warning(f"J-V abort at logout failed: {exc}")
+        quick_workers = [getattr(card, '_quick_jv_worker', None)
+                         for card in quick_jv_cards]
+        for worker in quick_workers:
+            if worker is not None:
+                worker.abort()
+
+        # ... then wait for each. A J-V or Quick JV sweep is one blocking
+        # :READ? that abort cannot cut short (AUDIT C3), so it may take a
+        # while; still running at the timeout, logout is refused.
+        waits = [
+            (spo_on, getattr(c, '_spo_worker', None), 15.0, "The SPO hold"),
+            (mpp_on, getattr(c, '_mpp_worker', None), 15.0, "The MPP run"),
+            (spc_on, getattr(spc, 'worker', None), 15.0, "The SPC hold"),
+            (jv_on, sweep, 30.0, "The J-V sweep"),
+        ] + [(True, worker, 10.0, "The Quick JV sweep")
+             for worker in quick_workers]
+        for on, worker, timeout_s, what in waits:
+            if on and not self._wait_for_run(worker, timeout_s):
+                self._refuse_logout_still_stopping(what)
+                return
+
+        self.logged_out.emit()
 
     @staticmethod
     def _wait_for_run(worker, timeout_s: float) -> bool:
@@ -2112,29 +2088,6 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.No
         ) == QtWidgets.QMessageBox.Yes
-
-    def _confirm_abort_spo(self, message: str) -> bool:
-        """Ask for confirmation, then abort the running SPO test if accepted."""
-        if not self._ask_yes_no("SPO Running", message):
-            return False
-        self.controller.abort_spo()
-        return True
-
-    def _confirm_abort_mpp(self, message: str) -> bool:
-        """Ask for confirmation, then abort the running MPP run if accepted.
-
-        Routes through `abort_combined` when the tracker is the second phase
-        of a combined run: that path waits for the worker and lets the finish
-        handler write the report, where `abort_mpp` alone would leave the
-        combined state set.
-        """
-        if not self._ask_yes_no("MPP Running", message):
-            return False
-        if getattr(self.controller, "_combined_mode", False):
-            self.controller.abort_combined()
-        else:
-            self.controller.abort_mpp()
-        return True
 
     def _jv_is_busy(self) -> bool:
         """True while a J-V sweep is actually RUNNING.
