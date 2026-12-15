@@ -297,3 +297,31 @@ def test_idle_logout_asks_the_plain_question(window, monkeypatch):
     window._confirm_logout()
     assert [t for t, _ in asked] == ["Confirm Logout"]
     assert emitted == [True]
+
+
+def test_a_paused_queue_is_called_paused_not_running(window, monkeypatch):
+    asked = _questions(monkeypatch, QtWidgets.QMessageBox.No)
+    c = window.controller
+    monkeypatch.setattr(c.manager, "_worker", None, raising=False)
+    c.is_busy = True
+    try:
+        window._confirm_logout()
+    finally:
+        c.is_busy = False
+    assert asked[0][0] == "J-V Queue Paused"
+    assert "running" not in asked[0][1]
+
+
+def test_two_runs_read_as_one_sentence(window, monkeypatch):
+    asked = _questions(monkeypatch, QtWidgets.QMessageBox.No)
+    c = window.controller
+    card = window.spo_param_tab.vmpp_card
+    c.mpp_running, c._mpp_worker = True, _Worker()
+    card._quick_jv_running, card._quick_jv_worker = True, _Worker()
+    try:
+        window._confirm_logout()
+    finally:
+        c.mpp_running, c._mpp_worker = False, None
+        card._quick_jv_running, card._quick_jv_worker = False, None
+    assert asked[0][1].startswith(
+        "An MPP run and a Quick JV sweep are running.")

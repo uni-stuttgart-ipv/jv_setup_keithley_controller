@@ -1644,16 +1644,26 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         jv_on = (getattr(c, 'is_busy', False) and not quick_jv_cards
                  and not (spo_on or mpp_on or spc_on))
 
+        # A paused queue has no sweep running: say so, not "running".
+        jv_paused = jv_on and getattr(c.manager, '_worker', None) is None
         running = [name for on, name in (
-            (spo_on, "An SPO hold"), (mpp_on, "An MPP run"),
-            (spc_on, "An SPC hold"), (jv_on, "A J-V measurement"),
-            (bool(quick_jv_cards), "A Quick JV sweep")) if on]
+            (spo_on, "an SPO hold"), (mpp_on, "an MPP run"),
+            (spc_on, "an SPC hold"),
+            (jv_on and not jv_paused, "a J-V measurement"),
+            (bool(quick_jv_cards), "a Quick JV sweep")) if on]
         if running:
+            sentence = " and ".join(running)
             question = (
-                f"{' and '.join(running)} {'is' if len(running) == 1 else 'are'} "
-                "running.\n\nLogging out will abort it, as the Abort button "
-                "does, and disconnect the instruments.\n\nLog out?")
+                f"{sentence[0].upper()}{sentence[1:]} "
+                f"{'is' if len(running) == 1 else 'are'} running.\n\n"
+                "Logging out will abort it, as the Abort button does, and "
+                "disconnect the instruments.\n\nLog out?")
             title = "Measurement In Progress"
+        elif jv_paused:
+            question = ("A J-V queue is paused. Logging out drops the sweeps "
+                        "still waiting and disconnects the instruments."
+                        "\n\nLog out?")
+            title = "J-V Queue Paused"
         else:
             question = ("Are you sure you want to log out?\n\n"
                         "This will disconnect instruments and return to the "
