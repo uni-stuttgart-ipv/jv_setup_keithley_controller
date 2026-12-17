@@ -215,7 +215,9 @@ recovery.
   and picks the unit (A / mA / uA) that keeps its digits.
   `tests/gui/test_vmpp_card_current.py`.
 - Quick JV (to find Vmpp) runs **in memory only** via `SpoWorker`, not the
-  PyMeasure Manager.
+  PyMeasure Manager. It takes every Instrument-tab setting (sense mode,
+  range, NPLC) exactly as the J-V queue does; leaving them off once made it
+  measure 2-wire while J-V measured 4-wire, which cut FF and Vmpp.
 - The raw CSV is flushed with `fsync` after every row — crash-safe by design.
 - Live metrics are recomputed every **5 samples**, not every sample.
 - The inter-sample sleep is **abort-aware** (0.1 s chunks checking

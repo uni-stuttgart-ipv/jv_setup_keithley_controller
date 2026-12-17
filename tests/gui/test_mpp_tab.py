@@ -506,6 +506,17 @@ def test_quick_jv_passes_the_cards_own_settings_to_the_procedure(window, app,
         "architecture must follow the toggle, not default to n-i-p")
     assert captured["step_size"] == pytest.approx(
         card.quick_jv_step_input.value()), "step size is a field now, not a constant"
+    # Rig, 2026-12-17: the same reference cell gave FF 80 % in J-V and
+    # 47-57 % in Quick JV, with Voc and Jsc equal. Quick JV never passed the
+    # sense mode, so it always measured 2-wire, with the leads, MUX relays and
+    # contacts in series with the cell.
+    # Every Instrument-tab setting goes through, as the J-V queue passes it.
+    instr = window.active_instr_tab.get_parameters()
+    assert instr["sense_mode"] == "4-wire"
+    for key, value in instr.items():
+        assert captured[key] == value, key
+    assert captured["contact_threshold"] == pytest.approx(
+        window.active_analysis_tab.get_parameters()["contact_threshold"])
 
 
 def test_quick_jv_mode_reads_the_cards_own_device_fields(window, app):

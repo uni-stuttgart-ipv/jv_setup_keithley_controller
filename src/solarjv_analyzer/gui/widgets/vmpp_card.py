@@ -722,6 +722,11 @@ class VmppCard(QtWidgets.QGroupBox):
                 compliance_current=settings["compliance_current"],
                 architecture=settings["architecture"],
                 check_errors_between_points=False,
+                # Measured as the J-V tab measures. The sense mode was left
+                # off, so Quick JV always ran 2-wire while J-V ran 4-wire:
+                # lead, relay and contact resistance in series with the cell
+                # cut FF and Vmpp (80 % -> 47-57 % on the rig, same Voc/Jsc).
+                **self._jv_measurement_settings(),
             )
 
             self._quick_jv_worker = SpoWorker(proc)
@@ -942,6 +947,23 @@ class VmppCard(QtWidgets.QGroupBox):
                 values[key] = self._SETTING_FALLBACKS[key]
         if values["architecture"] not in ("n-i-p", "p-i-n"):
             values["architecture"] = "n-i-p"
+        return values
+
+    def _jv_measurement_settings(self) -> dict:
+        """How the J-V sweep measures and gates a sweep: every Instrument-tab
+        setting (sense mode, current range, NPLC, address), passed exactly as
+        the J-V queue passes them, plus the Analysis tab's contact threshold.
+        Empty (the procedure's defaults) if they cannot be read."""
+        values = {}
+        try:
+            values.update(self.main_window.active_instr_tab.get_parameters())
+            threshold = self.main_window.active_analysis_tab.get_parameters(
+                ).get("contact_threshold")
+            if threshold is not None:
+                values["contact_threshold"] = float(threshold)
+        except Exception as exc:                      # noqa: BLE001
+            logger.warning(f"Could not read the J-V measurement settings; "
+                           f"Quick JV uses the defaults: {exc}")
         return values
 
     # Convenience readers for the tracking run, which needs two of them.
