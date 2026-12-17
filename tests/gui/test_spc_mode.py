@@ -73,8 +73,9 @@ def test_choosing_spc_shows_its_tab_view_and_buttons(window):
         assert getattr(window, part).isVisibleTo(window), part
     for part in ("spo_param_tab", "spo_display", "spo_start_button"):
         assert not getattr(window, part).isVisibleTo(window), part
-    assert window.active_run_controls() == (window.spc_start_button,
-                                            window.spc_abort_button)
+    # The J-V queue's run control stays the J-V pair: SPC runs its own.
+    assert window.active_run_controls() == (window.queue_button,
+                                            window.abort_button)
 
 
 def test_the_folder_is_spc_and_the_shared_mode_is_restored(window):
@@ -283,3 +284,39 @@ def test_without_the_spc_package_the_window_still_runs(app, tmp_path, monkeypatc
     finally:
         win.close()
         DirectoryManager._instance = None
+
+
+class _Hold:
+    """A running hold's worker: records the abort."""
+    aborted = False
+
+    def abort(self):
+        self.aborted = True
+
+    def isRunning(self):
+        return True
+
+
+@pytest.mark.parametrize("mode", ["spo", "spc"])
+def test_the_abort_button_still_aborts_its_own_run(window, mode):
+    """Rig, 2026-12-17: Abort SPO and Abort SPC did nothing, and the log said
+    "Abort ignored: no experiment is running". Entering the mode repainted the
+    J-V queue's run control onto this mode's Abort button and rewired its
+    click to the J-V abort."""
+    pick(window, mode)
+    c, worker = window.controller, _Hold()
+    button = getattr(window, f"{mode}_abort_button")
+    if mode == "spo":
+        c.spo_running, c._spo_worker = True, worker
+    else:
+        c.spc.running, c.spc.worker = True, worker
+    button.setEnabled(True)
+    try:
+        button.click()
+    finally:
+        if mode == "spo":
+            c.spo_running, c._spo_worker = False, None
+        else:
+            c.spc.running, c.spc.worker = False, None
+    assert worker.aborted, f"Abort {mode.upper()} did not reach the {mode} run"
+    assert button.text() == f"Abort {mode.upper()}"

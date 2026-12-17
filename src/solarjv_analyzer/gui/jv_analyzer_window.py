@@ -2882,17 +2882,18 @@ class JVAnalyzerWindow(QtWidgets.QMainWindow):
         from the combined tab never showed Resume: the state was right, the
         paint went to the wrong widget.
 
+        SPO, MPP and SPC are not in it: each runs its own Start/Abort pair,
+        not the J-V queue. This used to return the SPO and SPC pairs in their
+        modes, so entering the mode repainted the J-V state onto that Abort
+        button and rewired its click to the J-V abort ("Abort ignored: no
+        experiment is running"); the hold could not be aborted.
+
         Returns:
             (start_button, run_button) — either may be None if the view has no
             such control.
         """
         if self.in_combined_view():
             return self.combined_run_button, self.combined_abort_button
-        # Advanced: the JV pair and the SPO pair swap by visibility.
-        if self._active_mode == "spo":
-            return self.spo_start_button, self.spo_abort_button
-        if self._active_mode == "spc":
-            return self.spc_start_button, self.spc_abort_button
         return self.queue_button, self.abort_button
 
     def in_combined_view(self) -> bool:
