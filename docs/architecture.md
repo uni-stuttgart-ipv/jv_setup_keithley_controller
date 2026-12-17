@@ -242,6 +242,11 @@ recovery.
   mode-switch guard, logout and `closeEvent`. Missing from the watchdog, it
   returned the window to idle mid-hold and disabled Abort with the source on.
   `tests/gui/test_spc_mode.py`.
+- **A Quick JV counts as running too**, on any setpoint card:
+  `_second_phase_running()` asks `_running_quick_jv_cards()`. Quick JV only
+  sets `is_busy`, and without this the watchdog cleared it ~6 s into the
+  sweep, letting a queue or hold start on the same Keithley.
+  `tests/gui/test_combined_mpp.py`.
 - `SpcRunner._on_finished` is the only wind-up path: `SpoWorker` emits
   `run_finished` from a `finally`, failures included.
 - A report is SPC because its parameters include `Hold Current (A)`.
