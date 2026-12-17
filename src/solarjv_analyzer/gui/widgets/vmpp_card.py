@@ -585,11 +585,14 @@ class VmppCard(QtWidgets.QGroupBox):
             return
 
         # Guard against concurrent runs: Quick JV must not overlap with
-        # JV queue / SPO / Combined runs that use the same Keithley.
+        # JV queue / SPO / MPP / SPC / Combined runs that use the same
+        # Keithley. Ask the question every other start asks: it also sees a
+        # hold whose flag has dropped while its worker is still shutting the
+        # output off. (This checked only spo_running and mpp_running.)
         controller = self.main_window.controller
+        second_phase = getattr(controller, '_second_phase_running', None)
         if (getattr(controller, 'is_busy', False)
-                or getattr(controller, 'spo_running', False)
-                or getattr(controller, 'mpp_running', False)):
+                or (second_phase() if callable(second_phase) else False)):
             QtWidgets.QMessageBox.warning(
                 self, "Instrument Busy",
                 "Another measurement is already in progress.\n\n"

@@ -277,6 +277,74 @@ def test_quick_jv_is_refused_while_a_run_is_in_progress(window, monkeypatch):
     assert not window.mpp_param_tab.vmpp_card._quick_jv_running
 
 
+class _WindingDown:
+    """A hold's worker after its running flag dropped: the finish handler
+    has run, but the thread is still in its shutdown (`:OUTP OFF`)."""
+
+    def isRunning(self):
+        return True
+
+    def wait(self, *a):
+        return True
+
+
+class _NoHardware:
+    """Stands in for the instrument manager: a connect is recorded and
+    refused, so a Quick JV that gets past its check never reaches a port."""
+
+    keithley = mux = None
+
+    def __init__(self):
+        self.connects = []
+
+    def connect_keithley(self, **kw):
+        self.connects.append("keithley")
+        raise RuntimeError("no hardware in tests")
+
+    connect_mux = connect_keithley
+
+    def is_keithley_alive(self):
+        return False
+
+    is_mux_alive = is_keithley_alive
+
+    def get_status(self):
+        return {"keithley_connected": False, "mux_connected": False}
+
+    def disconnect_keithley(self):
+        pass
+
+    disconnect_mux = disconnect_keithley
+
+
+@pytest.mark.parametrize("hold", ["spo", "mpp", "spc"])
+def test_quick_jv_waits_for_a_hold_that_is_still_winding_down(
+        window, monkeypatch, hold):
+    """Its own check asked only is_busy, spo_running and mpp_running, while
+    every other start asks `_second_phase_running()`, which also sees SPC
+    and a worker still finishing after its flag dropped."""
+    warned = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning",
+                        lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "critical",
+                        lambda *a, **k: None)
+    hardware = _NoHardware()
+    monkeypatch.setattr(window, "instrument_manager", hardware)
+    c = window.controller
+    c.is_busy = False
+    if hold == "spc":
+        monkeypatch.setattr(c.spc, "worker", _WindingDown())
+    else:
+        monkeypatch.setattr(c, f"_{hold}_worker", _WindingDown(), raising=False)
+
+    window.mpp_param_tab.vmpp_card._run_quick_jv()
+
+    assert hardware.connects == [], (
+        f"Quick JV went for the Keithley while the {hold} worker was running")
+    assert warned
+    assert not window.mpp_param_tab.vmpp_card._quick_jv_running
+
+
 def test_a_run_locks_the_card_too(window):
     """Otherwise the voltage could be edited out from under a live tracker."""
     window.mpp_widget.start_mpp()
