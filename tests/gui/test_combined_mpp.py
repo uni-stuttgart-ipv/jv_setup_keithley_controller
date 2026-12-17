@@ -565,3 +565,61 @@ def test_folded_readouts_keep_both_plots_the_same_height(window, app, width):
     jv = window.plot_widget.plot.getViewBox().sceneBoundingRect()
     mpp = window.combined_mpp_plot.getPlotItem().getViewBox().sceneBoundingRect()
     assert abs(jv.height() - mpp.height()) <= 1
+
+
+# --- ... and about a Quick JV ------------------------------------------------
+#
+# Found in review, 2026-12-17. A Quick JV on a setpoint card only sets
+# `is_busy`, and `_second_phase_running()` did not know it, so about 6 s into
+# the sweep the watchdog took it for a stuck window and cleared `is_busy`.
+# Queue, Start SPO/MPP/SPC and a second Quick JV were then all accepted on the
+# same Keithley, and Quick JV's end disconnects the instruments under them.
+# Clear and a J-V Abort with no sweep running went through the same door.
+
+@pytest.fixture
+def quick_jv_running(window):
+    card = window.spo_param_tab.vmpp_card
+    card._quick_jv_running = True
+    window.controller.is_busy = True
+    yield card
+    card._quick_jv_running = False
+    window.controller.is_busy = False
+
+
+@pytest.mark.parametrize("card_tab", ["spo_param_tab", "mpp_param_tab",
+                                      "spc_param_tab"])
+def test_a_running_quick_jv_counts_as_running(window, card_tab):
+    card = getattr(window, card_tab).vmpp_card
+    card._quick_jv_running = True
+    try:
+        assert window.controller._second_phase_running()
+    finally:
+        card._quick_jv_running = False
+    assert not window.controller._second_phase_running()
+
+
+@pytest.mark.parametrize("trigger", ["watchdog", "clear", "jv_abort"])
+def test_nothing_returns_to_idle_under_a_quick_jv(window, monkeypatch,
+                                                  quick_jv_running, trigger):
+    controller = window.controller
+    window.combined_tab.set_config_enabled(False)
+    returned = []
+    monkeypatch.setattr(controller, "_return_to_idle",
+                        lambda: returned.append(True))
+    if trigger == "watchdog":
+        for _ in range(5):                  # well past the 3-tick threshold
+            controller._idle_watchdog()
+    elif trigger == "clear":
+        controller.clear_experiments()
+    else:
+        controller.abort_experiment()
+    assert returned == [], "the window was unlocked under a running Quick JV"
+
+
+def test_a_refused_start_names_the_quick_jv(window, monkeypatch,
+                                            quick_jv_running):
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", staticmethod(
+        lambda parent, title, text, *a, **k: shown.append(text)))
+    window.controller._refuse_busy("a new queue")
+    assert shown and "Quick JV" in shown[0], shown

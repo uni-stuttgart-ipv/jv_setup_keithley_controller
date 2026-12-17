@@ -247,8 +247,16 @@ class AppController:
         of the finish handler, which then does the file merge and writes the
         report, so there is a window where the flag is down and the thread is
         not yet finished.
+
+        A Quick JV on any setpoint card (SPO, MPP, SPC) counts too. It only
+        sets `is_busy`, and when this did not know it, the watchdog took the
+        sweep for a stuck window about 6 s in and cleared `is_busy`, so a
+        J-V queue or a hold could start on the Keithley mid-sweep (and
+        Quick JV's end then disconnected the instruments under it).
         """
         if self.spo_running or self.mpp_running or self.spc_running:
+            return True
+        if self._quick_jv_running():
             return True
         if self.spc is not None and self.spc.is_worker_running():
             return True
@@ -261,6 +269,11 @@ class AppController:
                 except RuntimeError:
                     pass          # the C++ thread object is already gone
         return False
+
+    def _quick_jv_running(self) -> bool:
+        """True while a Quick JV runs on any setpoint card."""
+        cards = getattr(self.view, "_running_quick_jv_cards", None)
+        return bool(cards()) if callable(cards) else False
 
     # -------------------------------------------------------------------------
     # Signal Connections
@@ -1371,6 +1384,9 @@ class AppController:
         elif self.spc_running:
             detail = "An SPC measurement is still running."
             remedy = "Abort it first."
+        elif self._quick_jv_running():
+            detail = "A Quick JV sweep is still running."
+            remedy = "Wait for it to finish, then try again."
         else:
             detail = ("A J-V queue is paused: sweeps from the last run are "
                       "still waiting.")
