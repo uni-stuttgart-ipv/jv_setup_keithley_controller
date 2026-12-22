@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-≥3.8-blue.svg" alt="Python" />
-  <img src="https://img.shields.io/badge/tests-499%20passed-brightgreen.svg" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-842-brightgreen.svg" alt="Tests" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="Platform" />
 </p>
@@ -76,7 +76,8 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **SPO Stability Testing** | Constant-voltage hold with configurable duration, sampling interval, and pre-conditioning time |
 | **SPC Constant-Current Hold** | Holds a current (Impp, or 0 A for Voc tracking) and logs the voltage, with compliance voltage and Auto/fixed ranges |
 | **Real-Time Plotting** | Live I–V and Power–vs–Time curves via pyqtgraph with channel-coloured traces |
-| **Instrument Status** | Red/green connectivity lights for Keithley and MUX |
+| **Instrument Status** | Red/green connectivity lights for Keithley and MUX; the MUX light is grey while it is bypassed |
+| **Automatic Port Detection** | The Keithley and MUX ports are found at every start, so a changed COM number needs no editing — see [Configuration](#configuration) |
 
 ### Analysis & Computation
 
@@ -100,11 +101,13 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **File Loading & Restoration** | Previously saved measurement files are fully restored — plot curves, browser tree, analysis matrix, and channel data |
 | **Crash-Safe SPO / MPP Logging** | Every sample is flushed to disk immediately with `fsync` — a crash never loses previously recorded data, and an interrupted MPP run's journal is promoted to a real report |
 | **Atomic Report Store** | Reports reach the shared store only when complete: write `.part` → fsync → close → rename, reconciled by a file watcher plus a periodic sweep |
-| **Shared Hold Voltage Card** | One widget serves MPP and SPO — Manual or Quick JV, every field with a unit selector that converts rather than relabels |
+| **Shared Hold Voltage Card** | One widget serves MPP, SPO and SPC (as Hold Current) — Manual or Quick JV, every field with a unit selector that converts rather than relabels |
 | **Shared MPP Settings** | One widget serves the standalone MPP tab and the combined tab, so the nine tracker settings and their defaults are defined once |
+| **Notes** | A Notes box in every measurement view; the text is written into the report as a `[[ NOTES ]]` block unless "Save in file" is unticked |
+| **Save Plot as PNG** | A button below the plot in every measurement view |
 | **Plot \| Log everywhere** | Every graph area carries the same switch in the same place, with an unread marker when a warning arrives while the plot is showing |
 | **User Authentication** | SQLite-backed login system with Argon2id password hashing, registration, password reset, and timestamped session logs |
-| **Directory Management** | Automatic `Base/Username/Date/{Calibration\|JV\|MPP\|SPO}/` folder structure, where `Username` is the **application login** — see [Data storage and attribution](#data-storage-and-attribution) |
+| **Directory Management** | Automatic `Base/Username/Date/{Calibration\|JV\|MPP\|SPO\|SPC}/` folder structure, where `Username` is the **application login** — see [Data storage and attribution](#data-storage-and-attribution) |
 | **Filename Validation** | Execution buttons are gated on a non-empty filename prefix — prevents orphaned data files |
 
 ### Modern UI
@@ -117,7 +120,7 @@ Designed and maintained at the **Institute for Photovoltaics (ipv), University o
 | **Persistent Action Bar** | Show all / Hide all / Clear all / Open controls visible in both views |
 | **Channel Colour Badges** | Vibrant channel indicators in the action bar matching plot curve colours |
 | **Architecture Badge** | n‑i‑p / p‑i‑n indicator in the action bar |
-| **Plot \| Log switch** | The same centred pill bar above every graph area — JV+MPP, Advanced/JV, Advanced/SPO, Advanced/MPP — so switching view never moves the log or changes how it looks |
+| **Plot \| Log switch** | The same centred pill bar above every graph area — JV+MPP and the four Advanced modes — so switching view never moves the log or changes how it looks |
 | **Dynamic Selection Highlight** | Row selection in the analysis matrix highlights in the selected channel's exact plot colour |
 
 ---
@@ -129,7 +132,7 @@ Every measurement is filed under the name the operator **signed into the
 application** with:
 
 ```
-S:\Data\JV\<app login>\<yyyy-mm-dd>\<Calibration|JV|MPP|SPO>\
+S:\Data\JV\<app login>\<yyyy-mm-dd>\<Calibration|JV|MPP|SPO|SPC>\
 ```
 
 The same name is used for the local working folders, so a given person's data
@@ -198,21 +201,21 @@ landed in the right folder.
 ┌──────────────┐     ┌─────────────────┐     ┌──────────────────────┐
 │   Login      │────▶│   Calibration   │────▶│   Main Analyzer      │
 │   Dialog     │     │   Window        │     │   Window             │
-│  (auth.db)   │     │  (reference     │     │  (J-V + MPP / SPO)   │
+│  (auth.db)   │     │  (reference     │     │  (J-V, MPP, SPO, SPC)│
 │              │     │   cell check)   │     │                      │
 └──────────────┘     └─────────────────┘     └──────────────────────┘
                                                        │
                           ┌────────────────────────────┼────────────────────────────┐
                           │                            │                            │
                    ┌──────▼──────┐            ┌───────▼───────┐           ┌────────▼────────┐
-                   │  JV Sweep   │            │  MPP / SPO     │           │   File Loading  │
+                   │  JV Sweep   │            │ MPP / SPO / SPC│           │   File Loading  │
                    │  (PyMeasure │            │  (QThread      │           │   & Analysis    │
                    │   Manager)  │            │   Workers)     │           │   Restoration   │
                    └──────┬──────┘            └───────┬───────┘           └────────┬────────┘
                           │                            │                            │
                    ┌──────▼──────┐            ┌───────▼───────┐           ┌────────▼────────┐
-                   │ JVProcedure │            │ Mpp/SpoProcedure│          │  AppController  │
-                   │ (Keithley   │            │ (inherits      │           │  (parse, merge, │
+                   │ JVProcedure │            │ Mpp/Spo/Spc    │          │  AppController  │
+                   │ (Keithley   │            │ Procedure (from│           │  (parse, merge, │
                    │  staircase  │            │  JVProcedure)  │           │   format, load) │
                    │  sweep)     │            │                │           │                 │
                    └──────┬──────┘            └───────┬───────┘           └────────┬────────┘
@@ -234,7 +237,7 @@ landed in the right folder.
 | **Data Management** | Pandas (CSV parsing, DataFrame multi-index) |
 | **Authentication** | SQLite + Argon2id password hashing |
 | **Packaging** | Hatchling (build), Briefcase (native macOS .dmg / Windows .msi) |
-| **Testing** | pytest (110 tests, 13 test files) |
+| **Testing** | pytest (842 tests, 65 test files) |
 
 ### Thread Model
 
@@ -244,6 +247,8 @@ Main GUI Thread (PyQt5 event loop)
     ├── JV Sweeps → PyMeasure Manager → Worker threads (blocking I/O safe)
     │
     ├── SPO Runs  → SpoWorker (QThread subclass, custom lifecycle)
+    │
+    ├── SPC Runs and Quick JV → also on SpoWorker
     │
     ├── MPP Runs  → MppWorker (same shape; drives the P&O tracker)
     │
@@ -319,7 +324,7 @@ pyserial           # MUX serial communication
 numpy, scipy       # Numerical analysis
 pandas             # CSV parsing & data management
 matplotlib         # (optional) additional plotting
-reportlab          # PDF report generation
+reportlab          # reserved for PDF reports, not used yet
 argon2-cffi        # Password hashing
 keyring            # OS credential vault (DPAPI on Windows) for the SMTP password
 ```
@@ -345,10 +350,13 @@ hatch run start
 3. **Main Window** — Configure sweep parameters, select channels, enter filename, run measurements
 4. **JV + MPP** — The landing tab. One button sweeps the selected channels
    and then tracks the best one, seeded with its own Vmpp
-5. **Advanced modes** — Switch to standalone **JV Sweep**, **MPP** or **SPO**;
-   there the Hold Voltage card can locate the start point with a Quick JV
-   first
-6. **Logout** — Disconnects instruments, ends session, returns to login
+5. **Advanced modes** — Switch to standalone **JV Sweep**, **MPP**, **SPO** or
+   **SPC**; there the Hold Voltage (or Hold Current) card can locate the start
+   point with a Quick JV first
+6. **Logout** — Asks once, naming anything still running. *No* leaves the run
+   alone; *Yes* aborts it and waits for it to stop before disconnecting the
+   instruments and returning to login. If it is still finishing its current
+   reading, you stay signed in and can log out again a moment later
 
 ---
 
@@ -775,6 +783,15 @@ quadrant 2, so −1.2 V → +0.2 V), asking first if you have typed your own
 values. Changing a unit converts the number, so the physical quantity is
 preserved — switching Compliance from mA to A cannot silently mean 180 A.
 
+**How it measures comes from the Instrument tab**, exactly as for a J–V sweep:
+sense mode (2-wire or 4-wire) and measurement range, plus the Analysis tab's
+contact threshold. A Quick JV and a full sweep of the same cell should
+therefore agree. If FF and Vmpp come out low while Voc and Jsc look right,
+check the sense mode and the contacts first.
+
+While a Quick JV runs, no other measurement can start. It has no Abort button:
+the sweep is one instrument read and ends by itself.
+
 **Where the run reads its device settings from depends on the mode:** Quick JV
 selected → the card's own fields; Manual selected → the J–V Parameters tab,
 because in Manual the card shows nothing to read. Incident power always comes
@@ -785,16 +802,16 @@ from the Analysis tab.
 ## The live log
 
 Every view shows a **Plot | Log** pill bar in the same place above its graph
-area, backed by its own `LogPanel`. The four pages — JV+MPP, Advanced/JV,
-Advanced/SPO and Advanced/MPP — show the same stream, because one handler on
+area, backed by its own `LogPanel`. The five pages — JV+MPP and Advanced/JV,
+/SPO, /MPP and /SPC — show the same stream, because one handler on
 the root logger feeds all of them (`gui/widgets/log_panel.py`,
 `install_root_handler`). A handler per panel would mean a formatting pass per
 panel per record, and one more handler left on the root logger every time the
 re-login loop builds a window.
 
 The tab is marked **Log •** in the error colour when a warning or error
-arrives while you are looking at the plot, and clears when you read it. MPP
-and SPO both replace the whole J‑V display area while active, so without a
+arrives while you are looking at the plot, and clears when you read it. MPP,
+SPO and SPC all replace the whole J‑V display area while active, so without a
 page of their own an operator in those modes had nowhere to see what the run
 had just reported.
 
@@ -840,9 +857,9 @@ be in place before the first account can be created.
 
 ## Testing
 
-The project has a comprehensive test suite: **499 tests across 46 files**, covering the analysis pipeline, SPO and MPP metrics, the report store, auth and e-mail, hardware protocol logic, and the GUI's wiring. Two dedicated *scientific-correctness* suites (`tests/analysis/test_scientific_correctness.py`, `tests/spo/test_spo_scientific_correctness.py`) verify every metric against analytic ground truth derived from the single-diode model — expected values are never transcribed from the implementation's own output.
+The project has a comprehensive test suite: **842 tests across 65 files**, covering the analysis pipeline, SPO, SPC and MPP metrics, the report store, auth and e-mail, hardware protocol logic, and the GUI's wiring. Two dedicated *scientific-correctness* suites (`tests/analysis/test_scientific_correctness.py`, `tests/spo/test_spo_scientific_correctness.py`) verify every metric against analytic ground truth derived from the single-diode model — expected values are never transcribed from the implementation's own output.
 
-Three kinds of test are worth knowing about before adding code:
+Four kinds of test are worth knowing about before adding code:
 
 * **Scientific correctness** — ground truth from the single-diode model, never
   from this code's own output.
@@ -856,19 +873,20 @@ Three kinds of test are worth knowing about before adding code:
   shared widget is extracted out of it, so the refactor can be shown to
   preserve behaviour rather than asserted to.
 * **Run-state guard tests** (`tests/gui/test_combined_mpp.py`) assert that
-  nothing returns the window to idle while a tracker is running. Every "is
+  nothing returns the window to idle while a tracker, a hold or a Quick JV is
+  running. Every "is
   anything running?" check in the controller goes through one
   `_second_phase_running()`; when each spelled the question for itself, the
   idle watchdog unlocked the window about 6 s into a tracking run and disabled
   Abort on an instrument that was still sourcing.
 
-GUI tests need an X server. On a headless box: `xvfb-run -a pytest tests/`.
+GUI tests need no display: set `QT_QPA_PLATFORM=offscreen`.
 
 ### Running Tests
 
 ```bash
 # Run all tests
-pytest tests/ -v
+QT_QPA_PLATFORM=offscreen pytest tests/ -v
 
 # Run a specific test file
 pytest tests/analysis/test_analysis.py -v
@@ -879,12 +897,17 @@ pytest tests/analysis/test_analysis.py::test_compute_jv_metrics_ideal_linear_cel
 
 ### Test Architecture
 
-| Tier | Modules | Tests | Description |
-|------|---------|-------|-------------|
-| **Tier 1 — Pure Logic** | `analysis`, `spo_analysis`, `auth/database`, `config`, `utils/directory_manager` | 44 | No QApplication or hardware needed |
-| **Tier 2 — Algorithms** | `jv_procedure`, `spo_report`, `mux_controller`, `app_controller`, `session` | 30 | Core logic with minimal mocking |
-| **Tier 3 — UI Widgets** | `analysis_panel`, `parameter_tab`, `file_panel`, `toggle_switch` | 29 | Need QApplication, testable in isolation |
-| **Tier 4 — Integration** | End-to-end workflows | 7 | Complex setup, deferred |
+| Area | Folder under `tests/` | Tests | Needs |
+|------|-----------------------|-------|-------|
+| **Metric math** | `analysis`, `spo`, `spc`, `mpp` | 149 | Computation and scripted instruments only |
+| **Hardware logic** | `procedures`, `instruments` | 83 | Mocked Keithley and MUX, no real port |
+| **Report store** | `store` | 92 | A temporary folder in place of the S: drive |
+| **Accounts and e-mail** | `auth` | 76 | `keyring` installed |
+| **User interface** | `gui` | 389 | A QApplication, offscreen |
+| **Everything else** | `config`, `utils`, `tools`, top-level files | 53 | No hardware |
+
+The tests use stand-ins for the instruments. Threading, abort timing and instrument
+behaviour still need a run on the setup.
 
 ### Scientific Rigor
 
@@ -929,7 +952,7 @@ briefcase package windows
 jv_setup_keithley_controller/
 ├── src/solarjv_analyzer/
 │   ├── main.py                         # Entry point: login → calibration → main
-│   ├── config.py                       # Frozen dataclass singleton (ports, paths)
+│   ├── config.py                       # Frozen dataclass singleton (paths, fallback ports)
 │   ├── analysis/
 │   │   └── analysis.py                 # compute_jv_metrics (11 solar cell metrics)
 │   ├── auth/
@@ -941,7 +964,9 @@ jv_setup_keithley_controller/
 │   ├── gui/
 │   │   ├── jv_analyzer_window.py       # Main window (layout, mode selector, signals)
 │   │   ├── app_controller.py           # Experiment queue, file I/O, run lifecycles
-│   │   ├── style.py                    # Centralised colour palette, CSS constants
+│   │   ├── theme/                      # Colours, fonts, stylesheet, plot style
+│   │   ├── style.py                    # Legacy re-export of theme/
+│   │   ├── wheel_guard.py              # Mouse wheel never changes a setting
 │   │   └── widgets/
 │   │       ├── analysis_panel.py       # Full-width matrix table (per-channel metrics)
 │   │       ├── parameter_tab.py        # Sweep config, architecture toggle, channels
@@ -949,15 +974,21 @@ jv_setup_keithley_controller/
 │   │       ├── analysis_settings_tab.py
 │   │       ├── file_panel.py           # Filename prefix, directory, validation
 │   │       ├── log_panel.py            # Live run log
-│   │       ├── vmpp_card.py            # SHARED Hold Voltage card (MPP + SPO)
+│   │       ├── vmpp_card.py            # SHARED Hold Voltage / Current card (MPP, SPO, SPC)
 │   │       ├── mpp_settings_group.py   # SHARED MPP settings (standalone + combined)
 │   │       ├── combined_tab.py         # JV + MPP: sweep params + MPP settings
+│   │       ├── mode_selector.py        # Advanced tab's measurement-mode drop-down
+│   │       ├── notes_section.py        # Notes box, shared by every view
+│   │       ├── readout_strip.py        # Live readouts that fold instead of clipping
+│   │       ├── direct_channel_card.py  # Replaces channel selection while bypassed
 │   │       ├── unit_field.py           # Number + unit selector, converts on change
 │   │       ├── single_channel_selector.py
 │   │       ├── toggle_switch.py        # iOS-style animated toggle switch
 │   │       └── channel_pinout.py
 │   ├── instruments/
-│   │   ├── instrument_manager.py       # Keithley + MUX connection lifecycle
+│   │   ├── instrument_manager.py       # Keithley + MUX lifecycle, Bypass MUX
+│   │   ├── port_resolver.py            # Finds both COM ports at startup
+│   │   ├── port_status.py              # Is the port still there? (status lights)
 │   │   └── mux_controller.py           # Serial hex protocol (AA010{pixel}…)
 │   ├── procedures/
 │   │   └── jv_procedure.py             # Keithley staircase sweep (PyMeasure)
@@ -988,17 +1019,22 @@ jv_setup_keithley_controller/
 │   │   ├── sweeper.py                  # Periodic level-triggered sweep
 │   │   └── sidecar.py                  # Per-window watcher attach/detach
 │   ├── utils/
-│   │   └── directory_manager.py        # Singleton: Base/Username/Date/Mode paths
+│   │   ├── directory_manager.py        # Singleton: Base/Username/Date/Mode paths
+│   │   ├── channel_label.py            # Channel names in reports, incl. Direct
+│   │   └── report_format.py            # Units of the report's data column
 │   └── windows/
 │       └── calibration_window.py       # Mandatory pre-measurement calibration gate
 ├── tools/
+│   ├── port_probe.py                   # Which COM ports the app would pick
+│   ├── render_preview.py               # Offscreen UI previews + geometry checks
 │   ├── setup_smtp_credential.py        # Store the SMTP password in the OS vault
 │   ├── smtp_local_config.example.py    # Template — copy, fill in, never committed
 │   └── repro_window_crash.py           # Window build/destroy loop (crash hunting)
-├── tests/                              # 499 tests, 46 files
+├── tests/                              # 842 tests, 65 files
 │   ├── conftest.py                     # Shared fixtures (synthetic I-V curves)
 │   ├── analysis/                       # Metrics + scientific correctness
 │   ├── spo/                            # SPO metrics, report, raw-sample discard
+│   ├── spc/                            # SPC metrics, procedure, report
 │   ├── mpp/                            # Tracking algorithm
 │   ├── store/                          # Publisher, sweeper, sidecar, AST contracts
 │   ├── auth/                           # User DB + e-mail service
@@ -1007,7 +1043,7 @@ jv_setup_keithley_controller/
 │   ├── instruments/ procedures/ utils/ config/ tools/
 │   └── test_app_controller.py, test_session.py
 ├── pyproject.toml                     # Build config (Hatchling), Briefcase settings
-├── Login.png                          # 3D lab illustration (~6 MB)
+├── Login.png                          # Lab illustration (~2 MB); the app ships its own copy
 ├── channel_pinout.png                 # MUX channel pinout reference
 └── README.md
 ```
@@ -1016,12 +1052,19 @@ jv_setup_keithley_controller/
 
 ## Configuration
 
-Edit `src/solarjv_analyzer/config.py`:
+**Instrument ports need no configuration.** They are worked out at every start
+(`instruments/port_resolver.py`): the MUX by its USB adapter, the Keithley by
+its adapter and its reply to `*IDN?`. What was found is remembered in
+`~/.solarjv/config.json`, where a port can also be pinned by hand. For one
+session, the Keithley address can be typed in the Instrument tab instead. To see
+what the app would pick on a lab PC, run `python tools/port_probe.py`.
+
+Everything else is in `src/solarjv_analyzer/config.py`:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `GPIB_ADDRESS` | `"ASRL3::INSTR"` | VISA resource string for Keithley 2400 |
-| `MUX_PORT` | `"COM4"` | Serial port for 6-channel MUX |
+| `GPIB_ADDRESS` | `"ASRL3::INSTR"` | Fallback only, if the Keithley's port is not found |
+| `MUX_PORT` | `"COM4"` | Fallback only, if the MUX's port is not found |
 | `RESULTS_ROOT` | `~/SolarJV_Data` | Base directory for all measurement data |
 | `DATE_FORMAT` | `"%d-%m-%Y"` | Date format for data subdirectories |
 | `CHANNEL_COUNT` | `6` | Number of MUX channels |
@@ -1121,7 +1164,7 @@ Time (s),Voltage (V),Current (A),Power (mW),Status
 
 ### Adding a New Feature
 
-1. **Identify the layer**: UI widget → `gui/widgets/`, procedure → `procedures/`, hardware → `instruments/`, analysis → `analysis/`, `spo/` or `mpp/`
+1. **Identify the layer**: UI widget → `gui/widgets/`, procedure → `procedures/`, hardware → `instruments/`, analysis → `analysis/`, `spo/`, `spc/` or `mpp/`
 2. **Follow existing patterns** — `spo/` and `mpp/` both mirror the JV module's structure (procedure / analysis / report / widget)
 3. **Use `DirectoryManager` singleton** for all file paths — never hardcode paths
 4. **Add logging** with `logger = logging.getLogger(__name__)` at module level
@@ -1144,19 +1187,19 @@ Time (s),Voltage (V),Current (A),Power (mW),Status
 
 - **Singleton `DirectoryManager`** — one instance across the entire application
 - **SPO, MPP and SPC are optional** — each package is imported behind a `try/except ImportError` guard; the JV application runs without any of them, and a missing mode is greyed out in the drop-down
-- **One shared card, two tabs** — the standalone MPP and SPO tabs both embed
+- **One shared card, three tabs** — the standalone MPP, SPO and SPC tabs all embed
   `VmppCard`; it owns the Quick JV run, and `device_settings()` decides
   whether area/compliance come from the card or the J–V Parameters tab
 - **One shared settings group, two tabs** — `MppSettingsGroup` is embedded by
   the standalone MPP tab and the combined tab. Defaults are defined once;
   values stay separate
 - **One question, one answer** — `_second_phase_running()` is the only place
-  that decides whether SPO or MPP is measuring. Spelling that test out at each
+  that decides whether SPO, MPP, SPC or a Quick JV is measuring. Spelling that test out at each
   call site is what let the combined run go unguarded the moment its second
   phase changed
 - **Secrets live in the OS vault** — no credential is ever read from the source
   tree, and a missing one is reported, not substituted
-- **PyMeasure Manager for JV, custom QThread for SPO and MPP** — different threading models for different experiment types
+- **PyMeasure Manager for JV, custom QThread for SPO, SPC and MPP** — different threading models for different experiment types
 - **Hardware-controlled sweeps** — Keithley configured via SCPI trigger model, not software-point-by-point
 - **Level-triggered reconciliation** — the file watcher is a latency
   optimisation; the periodic sweep is what makes publishing correct, so no
